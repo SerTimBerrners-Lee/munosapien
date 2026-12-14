@@ -1,0 +1,402 @@
+{
+  "MOVE_FORWARD": {
+    "ru": "Идите прямо",
+    "en": "Go straight",
+    "ja": "まっすぐ進んでください",
+    "fr": "Continuez tout droit",
+    "tr": "Düz gidin",
+    "es": "Siga recto",
+    "zh": "请直走",
+    "it": "Vada dritto"
+  },
+  "TURN_LEFT": {
+    "ru": "Поверните налево",
+    "en": "Turn left",
+    "ja": "左に曲がってください",
+    "fr": "Tournez à gauche",
+    "tr": "Sola dönün",
+    "es": "Gire a la izquierda",
+    "zh": "请左转",
+    "it": "Giri a sinistra"
+  },
+  "TURN_RIGHT": {
+    "ru": "Поверните направо",
+    "en": "Turn right",
+    "ja": "右に曲がってください",
+    "fr": "Tournez à droite",
+    "tr": "Sağa dönün",
+    "es": "Gire a la derecha",
+    "zh": "请右转",
+    "it": "Giri a destra"
+  },
+  "LOOK_LEFT": {
+    "ru": "Посмотрите налево",
+    "en": "Look left",
+    "ja": "左を見てください",
+    "fr": "Regardez à gauche",
+    "tr": "Sola bakın",
+    "es": "Mire a la izquierda",
+    "zh": "请向左看",
+    "it": "Guardi a sinistra"
+  },
+  "LOOK_RIGHT": {
+    "ru": "Посмотрите направо",
+    "en": "Look right",
+    "ja": "右を見てください",
+    "fr": "Regardez à droite",
+    "tr": "Sağa bakın",
+    "es": "Mire a la derecha",
+    "zh": "请向右看",
+    "it": "Guardi a destra"
+  },
+  "LOOK_UP": {
+    "ru": "Посмотрите вверх",
+    "en": "Look up",
+    "ja": "上を見てください",
+    "fr": "Regardez en haut",
+    "tr": "Yukarı bakın",
+    "es": "Mire hacia arriba",
+    "zh": "请向上看",
+    "it": "Guardi in alto"
+  },
+  "LOOK_DOWN": {
+    "ru": "Посмотрите вниз",
+    "en": "Look down",
+    "ja": "下を見てください",
+    "fr": "Regardez en bas",
+    "tr": "Aşağı bakın",
+    "es": "Mire hacia abajo",
+    "zh": "请向下看",
+    "it": "Guardi in basso"
+  },
+  "LOOK_AROUND": {
+    "ru": "Осмотритесь",
+    "en": "Look around",
+    "ja": "周りを見てください",
+    "fr": "Regardez autour de vous",
+    "tr": "Etrafınıza bakın",
+    "es": "Mire alrededor",
+    "zh": "请环顾四周",
+    "it": "Si guardi intorno"
+  },
+  "STOP": {
+    "ru": "Остановитесь",
+    "en": "Stop",
+    "ja": "止まってください",
+    "fr": "Arrêtez-vous",
+    "tr": "Durun",
+    "es": "Deténgase",
+    "zh": "请停下",
+    "it": "Si fermi"
+  },
+  "MOVE_BACK": {
+    "ru": "Вернитесь немного назад",
+    "en": "Go back a little",
+    "ja": "少し戻ってください",
+    "fr": "Revenez un peu en arrière",
+    "tr": "Biraz geri dönün",
+    "es": "Vuelva un poco atrás",
+    "zh": "请往回走一点",
+    "it": "Torni un po' indietro"
+  },
+  "SLOW_DOWN": {
+    "ru": "Идите медленнее",
+    "en": "Slow down",
+    "ja": "ゆっくり進んでください",
+    "fr": "Ralentissez",
+    "tr": "Yavaşlayın",
+    "es": "Vaya más despacio",
+    "zh": "请慢一点",
+    "it": "Rallenti"
+  },
+  "MOVE_CLOSER": {
+    "ru": "Подойдите поближе",
+    "en": "Move closer",
+    "ja": "近づいてください",
+    "fr": "Approchez-vous",
+    "tr": "Yaklaşın",
+    "es": "Acérquese",
+    "zh": "请靠近一点",
+    "it": "Si avvicini"
+  },
+  "ASK_PRICE": {
+    "ru": "Уточните стоимость товара",
+    "en": "Ask for the price",
+    "ja": "値段を聞いてください",
+    "fr": "Demandez le prix",
+    "tr": "Fiyatı sorun",
+    "es": "Pregunte el precio",
+    "zh": "请问一下价格",
+    "it": "Chieda il prezzo"
+  },
+  "WHY_STOP": {
+    "ru": "Возникли трудности?",
+    "en": "Is anything wrong?",
+    "ja": "何か問題がありますか？",
+    "fr": "Y a-t-il un problème ?",
+    "tr": "Bir sorun mu var?",
+    "es": "¿Hay algún problema?",
+    "zh": "有什么问题吗？",
+    "it": "C'è un problema?"
+  },
+  "ALTERNATIVE": {
+    "ru": "Есть другой путь?",
+    "en": "Is there another way?",
+    "ja": "他の道はありますか？",
+    "fr": "Y a-t-il un autre chemin ?",
+    "tr": "Başka yol var mı?",
+    "es": "¿Hay otra ruta?",
+    "zh": "还有别的路吗？",
+    "it": "C'è un altro percorso?"
+  },
+  "WALK": {
+    "ru": "Прогулка по району",
+    "en": "Walk around the area",
+    "ja": "周辺を散歩してください",
+    "fr": "Promenade dans le quartier",
+    "tr": "Bölgede yürüyüş",
+    "es": "Paseo por la zona",
+    "zh": "在附近散步",
+    "it": "Passeggiata nel quartiere"
+  },
+  "SHOW_PLACE": {
+    "ru": "Покажите указанное место",
+    "en": "Show the selected place",
+    "ja": "指定された場所を見せてください",
+    "fr": "Montrez le lieu choisi",
+    "tr": "Seçilen yeri gösterin",
+    "es": "Muestre el lugar indicado",
+    "zh": "请展示选定地点",
+    "it": "Mostri il posto indicato"
+  },
+  "CHECK_STORE": {
+    "ru": "Уточните наличие и цену товара",
+    "en": "Check availability and price",
+    "ja": "在庫と値段を確認してください",
+    "fr": "Vérifiez la disponibilité et le prix",
+    "tr": "Stok ve fiyatı sorun",
+    "es": "Consulte disponibilidad y precio",
+    "zh": "请确认库存和价格",
+    "it": "Verifichi disponibilità e prezzo"
+  },
+  "DONE": {
+    "ru": "Готово",
+    "en": "Done",
+    "ja": "完了しました",
+    "fr": "Terminé",
+    "tr": "Tamamlandı",
+    "es": "Listo",
+    "zh": "已完成",
+    "it": "Fatto"
+  },
+  "OK": {
+    "ru": "Хорошо",
+    "en": "Understood",
+    "ja": "わかりました",
+    "fr": "Compris",
+    "tr": "Tamam",
+    "es": "Entendido",
+    "zh": "好的",
+    "it": "Va bene"
+  },
+  "ON_WAY": {
+    "ru": "Уже в пути",
+    "en": "On my way",
+    "ja": "向かっています",
+    "fr": "En chemin",
+    "tr": "Yoldayım",
+    "es": "En camino",
+    "zh": "正在路上",
+    "it": "Sto arrivando"
+  },
+  "BLOCKED": {
+    "ru": "Проход закрыт, ищу обход",
+    "en": "Road closed, looking for a detour",
+    "ja": "通行止めで迂回路を探しています",
+    "fr": "Route fermée, je cherche un détour",
+    "tr": "Yol kapalı, başka bir yol arıyorum",
+    "es": "Calle cerrada, busco un desvío",
+    "zh": "道路封闭，正在绕行",
+    "it": "Strada chiusa, cerco una deviazione"
+  },
+  "NO_FILM": {
+    "ru": "Здесь запрещена съёмка",
+    "en": "No filming here",
+    "ja": "ここは撮影禁止です",
+    "fr": "Il est interdit de filmer ici",
+    "tr": "Çekim yasak",
+    "es": "Aquí no se permite grabar",
+    "zh": "这里禁止拍摄",
+    "it": "Qui è vietato filmare"
+  },
+  "UNSAFE": {
+    "ru": "Небезопасно, я остановлюсь",
+    "en": "Unsafe, I will stop",
+    "ja": "危険なので停止します",
+    "fr": "Trop dangereux, je m'arrête",
+    "tr": "Güvenli değil, duruyorum",
+    "es": "No es seguro, voy a parar",
+    "zh": "不安全，我会停下",
+    "it": "Non è sicuro, mi fermo"
+  },
+  "UNAVAILABLE": {
+    "ru": "Невозможно выполнить",
+    "en": "Cannot complete this request",
+    "ja": "対応できません",
+    "fr": "Impossible à réaliser",
+    "tr": "Yapamıyorum",
+    "es": "No es posible",
+    "zh": "无法完成",
+    "it": "Non è possibile"
+  },
+  "CLARIFY": {
+    "ru": "Уточните, пожалуйста",
+    "en": "Please clarify",
+    "ja": "詳しく教えてください",
+    "fr": "Précisez, s'il vous plaît",
+    "tr": "Lütfen açıklayın",
+    "es": "Por favor, aclare",
+    "zh": "请说明",
+    "it": "Può precisare?"
+  },
+  "WAIT": {
+    "ru": "Минуточку, пожалуйста",
+    "en": "One moment, please",
+    "ja": "少しお待ちください",
+    "fr": "Un instant",
+    "tr": "Bir dakika lütfen",
+    "es": "Un momento",
+    "zh": "请稍等",
+    "it": "Un momento"
+  },
+  "WHY_ROUTE": {
+    "ru": "Что изменилось на маршруте?",
+    "en": "What has changed along the route?",
+    "ja": "ルートに何か変更がありましたか？",
+    "fr": "Qu’est-ce qui a changé sur le trajet ?",
+    "tr": "Güzergâhta ne değişti?",
+    "es": "¿Qué ha cambiado en la ruta?",
+    "zh": "路线有什么变化吗？",
+    "it": "Che cosa è cambiato lungo il percorso?"
+  },
+  "ASK_ETA": {
+    "ru": "Через сколько минут будете на месте?",
+    "en": "How many minutes until you arrive?",
+    "ja": "到着まであと何分ですか？",
+    "fr": "Vous arrivez dans combien de minutes ?",
+    "tr": "Kaç dakika sonra varacaksınız?",
+    "es": "¿En cuántos minutos llegará?",
+    "zh": "您还有多少分钟到？",
+    "it": "Tra quanti minuti arriverà?"
+  },
+  "ASK_OPEN": {
+    "ru": "Магазин открыт?",
+    "en": "Is the shop open?",
+    "ja": "お店は開いていますか？",
+    "fr": "Le magasin est-il ouvert ?",
+    "tr": "Mağaza açık mı?",
+    "es": "¿Está abierta la tienda?",
+    "zh": "商店营业吗？",
+    "it": "Il negozio è aperto?"
+  },
+  "ASK_HELP": {
+    "ru": "Сможете уточнить у сотрудника?",
+    "en": "Could you ask a staff member?",
+    "ja": "店員さんに確認していただけますか？",
+    "fr": "Pourriez-vous demander au personnel ?",
+    "tr": "Bir görevliye sorabilir misiniz?",
+    "es": "¿Podría preguntarle a un empleado?",
+    "zh": "可以问一下工作人员吗？",
+    "it": "Può chiedere al personale?"
+  },
+  "DETOUR": {
+    "ru": "Иду в обход",
+    "en": "I’m taking a detour",
+    "ja": "迂回しています",
+    "fr": "Je fais un détour",
+    "tr": "Başka bir yoldan gidiyorum",
+    "es": "Estoy tomando un desvío",
+    "zh": "我在绕路",
+    "it": "Sto facendo una deviazione"
+  },
+  "ARRIVED": {
+    "ru": "Я на месте",
+    "en": "I’ve arrived",
+    "ja": "到着しました",
+    "fr": "Je suis sur place",
+    "tr": "Vardım",
+    "es": "Ya he llegado",
+    "zh": "我到了",
+    "it": "Sono sul posto"
+  },
+  "TRAFFIC": {
+    "ru": "Жду на переходе",
+    "en": "I’m waiting at a crossing",
+    "ja": "横断歩道で待っています",
+    "fr": "J’attends au passage piéton",
+    "tr": "Yaya geçidinde bekliyorum",
+    "es": "Estoy esperando en un paso de peatones",
+    "zh": "我在过街处等候",
+    "it": "Sto aspettando sulle strisce pedonali"
+  },
+  "CLOSED": {
+    "ru": "Магазин закрыт",
+    "en": "The shop is closed",
+    "ja": "お店は閉まっています",
+    "fr": "Le magasin est fermé",
+    "tr": "Mağaza kapalı",
+    "es": "La tienda está cerrada",
+    "zh": "商店已关门",
+    "it": "Il negozio è chiuso"
+  },
+  "OPEN": {
+    "ru": "Магазин открыт",
+    "en": "The shop is open",
+    "ja": "お店は開いています",
+    "fr": "Le magasin est ouvert",
+    "tr": "Mağaza açık",
+    "es": "La tienda está abierta",
+    "zh": "商店正在营业",
+    "it": "Il negozio è aperto"
+  },
+  "IN_STOCK": {
+    "ru": "Товар есть в наличии",
+    "en": "The item is in stock",
+    "ja": "在庫があります",
+    "fr": "L’article est en stock",
+    "tr": "Ürün stokta var",
+    "es": "El producto está disponible",
+    "zh": "商品有货",
+    "it": "L’articolo è disponibile"
+  },
+  "SOLD_OUT": {
+    "ru": "Товара нет в наличии",
+    "en": "The item is out of stock",
+    "ja": "在庫がありません",
+    "fr": "L’article est en rupture de stock",
+    "tr": "Ürün stokta yok",
+    "es": "El producto está agotado",
+    "zh": "商品缺货",
+    "it": "L’articolo è esaurito"
+  },
+  "ETA": {
+    "ru": "Прибуду примерно через {value} мин",
+    "en": "I’ll arrive in about {value} min",
+    "ja": "あと約{value}分で到着します",
+    "fr": "J’arrive dans environ {value} min",
+    "tr": "Yaklaşık {value} dakika sonra varacağım",
+    "es": "Llegaré en unos {value} min",
+    "zh": "我大约{value}分钟后到",
+    "it": "Arrivo tra circa {value} min"
+  },
+  "PRICE": {
+    "ru": "Цена товара {value}",
+    "en": "The item costs {value}",
+    "ja": "商品の価格は{value}です",
+    "fr": "L’article coûte {value}",
+    "tr": "Ürün fiyatı {value}",
+    "es": "El producto cuesta {value}",
+    "zh": "商品价格为{value}",
+    "it": "Il prezzo è {value}"
+  }
+}
