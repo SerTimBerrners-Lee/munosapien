@@ -1,0 +1,7 @@
+/captures/
+.externalNativeBuild/
+.cxx/
+.kotlin/
+*.iml
+*.aab
+*.apk
