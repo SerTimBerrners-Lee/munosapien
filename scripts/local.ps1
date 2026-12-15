@@ -86,8 +86,10 @@ function Test-LocalApp([string]$Base) {
         } catch { Start-Sleep -Milliseconds 400 }
     }
     if ($health.mode -ne 'sandbox') { throw 'Local sandbox unavailable. Check .local/*.err' }
-    $page = Invoke-WebRequest $Base -UseBasicParsing -TimeoutSec 5
-    if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'Munosapien') { throw 'Web client unavailable' }
+    foreach ($path in @('/', '/app/')) {
+        $page = Invoke-WebRequest "$Base$path" -UseBasicParsing -TimeoutSec 5
+        if ($page.StatusCode -ne 200 -or $page.Content -notmatch 'Munosapien') { throw "Web client unavailable at $path" }
+    }
     foreach ($name in @('demo','host','admin')) {
         $email = "$name@muno.test"
         $body = @{email=$email;password='Tokyo-284-local!'} | ConvertTo-Json

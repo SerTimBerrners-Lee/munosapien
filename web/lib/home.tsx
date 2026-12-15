@@ -74,13 +74,18 @@ function PersonIcon({ person: p }: { person: Provider }): ReactElement {
 }
 
 export function Discover({ me, cities, health, nav, login, version }: Props): ReactElement {
-  const [slug, change] = useState(cities[0].slug);
+  const [arrival] = useState(() => {
+    const slug = new URLSearchParams(location.search).get("city");
+
+    return cities.find((item) => item.slug === slug);
+  });
+  const [slug, change] = useState(arrival?.slug ?? cities[0].slug);
   const [other, include] = useState<City>();
   const city = cities.find((c) => c.slug === slug) ?? other ?? cities[0];
   const request = useRef(0);
   const [point, setPoint] = useState<Point>(city);
   const [label, setLabel] = useState(city.district + ", " + city.name);
-  const [page, setPage] = useState<"home" | "select" | "checkout" | "open">("home");
+  const [page, setPage] = useState<"home" | "select" | "checkout" | "open">(arrival ? "select" : "home");
   const [showMap, setMap] = useState(false);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState(false);
@@ -107,6 +112,15 @@ export function Discover({ me, cities, health, nav, login, version }: Props): Re
     [people, me?.id, onlyReady, onlyHands],
   );
   const active = subset.find((p) => p.id === selected) ?? subset[0];
+
+  useEffect(() => {
+    // Consume this entry point once, so returning home does not reopen the same city.
+    const url = new URL(location.href);
+    if (url.searchParams.has("city")) {
+      url.searchParams.delete("city");
+      history.replaceState(history.state, "", url);
+    }
+  }, []);
 
   useEffect(() => {
     const ac = new AbortController();

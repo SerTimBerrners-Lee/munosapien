@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { button, signUp } from "./fixtures";
 
 async function credentials(page: Page, account: "demo" | "host" | "admin"): Promise<void> {
-  await page.goto("/");
+  await page.goto("/app/");
   await button(page, "Войти").click();
   const form = page.getByRole("dialog");
   await form.getByLabel("Электронная почта").fill(account + "@muno.test");
