@@ -28,7 +28,7 @@ export function NearbyPhoto(props: ImgHTMLAttributes<HTMLImageElement>): ReactEl
     return () => observer.disconnect();
   }, []);
 
-  const image = <img {...props} decoding="async" loading="lazy" />;
+  const image = <img {...props} decoding="async" loading={visible ? "eager" : "lazy"} />;
 
   return visible ? (
     image

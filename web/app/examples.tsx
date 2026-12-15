@@ -41,6 +41,7 @@ export function Trial({ script }: { script: WalkScript }): ReactElement {
   const move = moves[step];
   const finished = step === moves.length;
   const next = finished ? 0 : step + 1;
+  const frame = Math.min(step, frames.length - 1);
   const Icon = finished ? RotateCcw : move.icon;
 
   return (
@@ -51,7 +52,8 @@ export function Trial({ script }: { script: WalkScript }): ReactElement {
             src={photo}
             key={photo}
             alt={alt}
-            aria-hidden={index !== Math.min(step, frames.length - 1)}
+            fetchPriority={index === frame ? "high" : "low"}
+            aria-hidden={index !== frame}
           />
         ))}
       </div>

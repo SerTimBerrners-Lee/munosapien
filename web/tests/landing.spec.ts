@@ -51,19 +51,20 @@ test("лендинг и демо доступны без входа, оплат�
   await page.getByRole("link", { name: "Попробовать демо" }).click();
   await expect(page).toHaveURL(/#demo$/);
   await expect(button(page, "Свернуть налево")).toBeInViewport({ ratio: 1 });
+  const currentFrame = page.locator(".trial-photos img[aria-hidden=false]");
+
+  await expect(currentFrame).toHaveAttribute("src", "/cities/tokyo.webp");
+  await expect(currentFrame).toHaveJSProperty("complete", true);
+  await expect(currentFrame).not.toHaveJSProperty("naturalWidth", 0);
 
   await button(page, "Свернуть налево").click();
   await expect(page.locator(".trial-result")).toContainText("左に曲がってください");
   await button(page, "Подойти к витрине").click();
-  await expect(page.locator(".trial-photos img[aria-hidden=false]")).toHaveAttribute(
-    "src",
-    "/landing/taiyaki.webp",
-  );
+  await expect(currentFrame).toHaveAttribute("src", "/landing/taiyaki.webp");
+  await expect(currentFrame).not.toHaveJSProperty("naturalWidth", 0);
   await button(page, "На шаг назад").click();
-  await expect(page.locator(".trial-photos img[aria-hidden=false]")).toHaveAttribute(
-    "src",
-    "/cities/tokyo-c.webp",
-  );
+  await expect(currentFrame).toHaveAttribute("src", "/cities/tokyo-c.webp");
+  await expect(currentFrame).not.toHaveJSProperty("naturalWidth", 0);
   await button(page, "Подойти к витрине").click();
   await button(page, "Узнать цену").click();
   await expect(page.locator(".trial-result")).toContainText("250 JPY");
