@@ -66,7 +66,7 @@ class DomainTest {
         val stop =
             JSONObject(
                 """
-            {"id":"a","status":"live","supersedes":true,"event":{
+            {"id":"a","status":"live","control_version":2,"supersedes":true,"event":{
                "seq":6,"category":"command","code":"STOP","body":"Stop",
                "created_at":"2026-03-01T10:00:01Z","valid_until":"2026-03-01T10:00:06Z"
             }}
@@ -78,6 +78,10 @@ class DomainTest {
         assertFalse(changed.events.first().current(at))
         assertTrue(changed.events.last().current(at))
         assertSame(changed, changed.receive(stop))
+        assertEquals(2L, changed.commandContext().getLong("control_version"))
+        val stale = JSONObject(stop.toString()).put("control_version", 1)
+        stale.getJSONObject("event").put("seq", 7)
+        assertSame(changed, changed.receive(stale))
         assertNull(changed.receive(stop.put("id", "another")))
     }
 

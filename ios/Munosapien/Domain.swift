@@ -200,6 +200,7 @@ struct Message: Decodable, Identifiable {
 struct Delivery: Decodable {
     let id, status: String
     let supersedes: Bool
+    let controlVersion: Int64
     let event: Message
 
     func merged(with history: [Message]) -> [Message] {
@@ -238,6 +239,12 @@ struct CaseInfo: Decodable {
 struct Order: Decodable, Identifiable {
     let id, customer, customerName, city, label, task, status, kind, myRole: String
     let provider, providerName, readyAt, timerStart: String?
+    let pausedBy, startedAt: String?
+    var controlVersion: Int64
+    let extensionMinutes: [Int]?
+    let eta: Int?
+    let demoScene: Int
+    let delegated: Bool
     let deadline, scheduledAt, serverTime, createdAt: String
     let amount, fee, finalCost: Int64
     let reserved: Int64?
@@ -258,7 +265,16 @@ struct Order: Decodable, Identifiable {
     var live: Bool { status == "live" }
     var video: Bool { kind == "video" }
     var ended: Bool { !active && !["pending", "open"].contains(status) }
-    var title: String { states[status] ?? status }
+    var invitation: Bool { !viewer && status == "pending" }
+    var customerPause: Bool { !video && status == "paused" && pausedBy == customer }
+    var title: String { invitation ? "Время на ответ" : states[status] ?? status }
+
+    func commandContext(at time: Date) -> [String: Any] {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return ["control_version": controlVersion, "issued_at": formatter.string(from: time)]
+    }
+
     func used(_ now: Date) -> Int {
         let extra = timerStart.map { max(0, Int(now.timeIntervalSince($0.time))) } ?? 0
         return min(duration, elapsed + extra)

@@ -140,6 +140,8 @@ final class Store: ObservableObject {
                                 let update = try? decoder.decode(Delivery.self, from: data),
                                 update.id == order.id, update.status == order.status
                             {
+                                guard update.controlVersion >= order.controlVersion else { continue }
+                                order.controlVersion = update.controlVersion
                                 order.events = update.merged(with: order.events ?? [])
                                 current = order
                             } else {
@@ -345,7 +347,10 @@ final class Store: ObservableObject {
                 "lat": target.point.lat, "lon": target.point.lon, "task": task, "minutes": minutes,
                 "budget": amount, "kind": video ? "video" : "errand",
             ]
-            if let selected { fields["provider"] = selected.id }
+            if let selected {
+                fields["provider"] = selected.id
+                fields["eta"] = selected.eta
+            }
             if let start { fields["scheduled_at"] = ISO8601DateFormatter().string(from: start) }
             let order: Order = try await api.post("/orders", fields)
             set(order)
@@ -357,7 +362,7 @@ final class Store: ObservableObject {
 
     private func set(_ order: Order) {
         if let existing = current, existing.id == order.id {
-            if existing.serverTime.time > order.serverTime.time { return }
+            if existing.controlVersion > order.controlVersion || existing.serverTime.time > order.serverTime.time { return }
             if existing.status == order.status, (existing.events?.last?.seq ?? 0) > (order.events?.last?.seq ?? 0) {
                 return
             }
@@ -385,11 +390,30 @@ final class Store: ObservableObject {
 
     func act(_ name: String, _ extra: [String: Any] = [:], id: String? = nil, after: @escaping () -> Void = {}) {
         guard let orderID = id ?? current?.id else { return }
+        var fields = extra
+        if name == "command", let current {
+            fields.merge(current.commandContext(at: Date().addingTimeInterval(offset))) { original, _ in original }
+        }
+        if fields["request_key"] == nil { fields["request_key"] = UUID().uuidString }
+        fields["action"] = name
+        let data = fields
         let send: @MainActor () async throws -> Void = { [self] in
-            var data = extra
-            data["request_key"] = UUID().uuidString
-            data["action"] = name
-            let order: Order = try await api.post("/orders/\(orderID)/actions", data)
+            let order: Order
+            do {
+                order = try await api.post("/orders/\(orderID)/actions", data)
+            } catch {
+                if name == "extend" {
+                    try? await detail()
+                    if let expected = data["expected_duration"] as? Int, let current,
+                        current.id == orderID, current.duration > expected
+                    {
+                        after()
+                        try await profile()
+                        return
+                    }
+                }
+                throw error
+            }
             if current?.id == orderID || page == .orders {
                 set(order)
                 if page != .room { go(.room) }

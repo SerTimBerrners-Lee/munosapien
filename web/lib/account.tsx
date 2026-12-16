@@ -16,6 +16,7 @@ import {
   post,
   when,
   nanos,
+  parseGram,
   money,
   GRAM,
   deviceText,
@@ -46,7 +47,17 @@ type Agent = { id: string; name: string; scopes: string[]; budget: number; used:
 
 type Panel = { agents: Agent[]; url: string };
 
+type RelatedCase = {
+  target_name: string;
+  category: string;
+  reason: string;
+  resolution: string | null;
+  outcome: "upheld" | "dismissed" | null;
+};
+
 type Ticket = {
+  order_id: string;
+  related: RelatedCase[];
   id: string;
   amount: number;
   resolution: string | null;
@@ -479,15 +490,25 @@ function Admin({ nav, me, version }: Props): ReactElement {
   const [upheld, approve] = useState(false);
   const [amount, rate] = useState("");
   const [gear, choose] = useState<Equipment>();
+  const [fullRefund, confirmRefund] = useState(false);
   const form = useForm();
+  const settle = ticket?.status === "disputed" && ticket.related.every((item) => item.outcome !== null);
+  const paid = parseGram(amount);
+  const valid = paid !== null && !!ticket && paid <= ticket.amount;
+  const needsConfirmation = !!ticket && ticket.amount > 0 && paid === 0;
+  const canApply = !settle || (valid && (!needsConfirmation || fullRefund));
+
   function close(): void {
     open(undefined);
     choose(undefined);
     form.reset();
   }
   async function resolve(): Promise<void> {
-    if (!ticket) return;
-    await post("/admin/cases/" + ticket.id, { upheld, resolution: reason, paid: nanos(amount) });
+    if (!ticket || !canApply) return;
+
+    const settlement = settle ? { paid, full_refund: needsConfirmation && fullRefund } : {};
+
+    await post("/admin/cases/" + ticket.id, { upheld, resolution: reason, ...settlement });
     close();
     reload();
   }
@@ -559,7 +580,8 @@ function Admin({ nav, me, version }: Props): ReactElement {
               open(t);
               write("");
               approve(false);
-              rate(String(t.amount / GRAM));
+              confirmRefund(false);
+              rate((t.amount / GRAM).toFixed(9).replace(/\.?0+$/, ""));
             }}
           />
         ))}
@@ -619,6 +641,20 @@ function Admin({ nav, me, version }: Props): ReactElement {
                   </div>
                 ))}
             </div>
+            {ticket.related.map((item) => (
+              <div key={item.target_name} className="summary">
+                <b>Встречная жалоба · {item.target_name}</b>
+                <span>{item.reason}</span>
+                <span>
+                  {item.outcome === null
+                    ? "На рассмотрении"
+                    : item.outcome === "upheld"
+                      ? "Нарушение подтверждено"
+                      : "Отклонена"}
+                </span>
+                {item.resolution && <span>{item.resolution}</span>}
+              </div>
+            ))}
             {ticket.resolution ? (
               <p>{ticket.resolution}</p>
             ) : (
@@ -627,12 +663,47 @@ function Admin({ nav, me, version }: Props): ReactElement {
                   <input type="checkbox" checked={upheld} onChange={(e) => approve(e.target.checked)} />
                   Нарушение подтверждено
                 </label>
-                {ticket.status === "disputed" && (
-                  <label>
-                    Сумма услуги до комиссии, GRAM
-                    <input inputMode="decimal" value={amount} onChange={(e) => rate(e.target.value)} />
-                    <small>До {money(ticket.amount, 9)}</small>
-                  </label>
+                {settle && (
+                  <>
+                    <label>
+                      Сумма услуги до комиссии, GRAM
+                      <input
+                        inputMode="decimal"
+                        value={amount}
+                        aria-invalid={!valid}
+                        onChange={(e) => {
+                          rate(e.target.value);
+                          confirmRefund(false);
+                        }}
+                      />
+                      <small>До {money(ticket.amount, 9)}</small>
+                    </label>
+                    {valid && paid !== null ? (
+                      <div className="summary">
+                        <div className="statement">
+                          Исполнителю<b>{money(paid - Math.floor(paid / 10), 9)}</b>
+                        </div>
+                        <div className="statement">
+                          Комиссия 10%<b>{money(Math.floor(paid / 10), 9)}</b>
+                        </div>
+                        <div className="statement">
+                          Возврат по спору<b>{money(ticket.amount - paid, 9)}</b>
+                        </div>
+                      </div>
+                    ) : (
+                      <Warning text={`Укажите числом сумму от 0 до ${money(ticket.amount, 9)}`} />
+                    )}
+                    {needsConfirmation && (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={fullRefund}
+                          onChange={(e) => confirmRefund(e.target.checked)}
+                        />
+                        Подтверждаю полный возврат
+                      </label>
+                    )}
+                  </>
                 )}
                 <label>
                   Решение
@@ -640,11 +711,11 @@ function Admin({ nav, me, version }: Props): ReactElement {
                 </label>
                 <Warning text={form.error} />
                 <button
-                  disabled={form.busy || reason.trim().length < 3 || !amount || nanos(amount) > ticket.amount}
+                  disabled={form.busy || reason.trim().length < 3 || !canApply}
                   className="primary"
                   onClick={() => void form.run(resolve)}
                 >
-                  Применить решение
+                  {ticket.status === "disputed" && !settle ? "Сохранить без расчёта" : "Применить решение"}
                 </button>
               </>
             )}

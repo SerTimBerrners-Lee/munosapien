@@ -142,6 +142,7 @@ pub(crate) struct Nearby {
     pub lon: f64,
     pub radius: Option<i32>,
     pub minutes: Option<i32>,
+    pub kind: Option<String>,
 }
 
 pub(crate) async fn search(app: &App, q: &Nearby) -> Api<Vec<Value>> {
@@ -150,7 +151,7 @@ pub(crate) async fn search(app: &App, q: &Nearby) -> Api<Vec<Value>> {
     let data=sqlx::query_scalar(r#"WITH candidates AS (
    SELECT a.*,ST_SnapToGrid(a.position::geometry,0.0025) AS cell FROM available a
    WHERE a.max_minutes>=$4 AND ST_DWithin(a.position,ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,$3::float8+250)
-     AND fits_shift(a.timezone,a.from_hour,a.to_hour,now(),$4*60)
+     AND fits_booking(a.timezone,a.from_hour,a.to_hour,now(),$4*60,a.eta,$5)
      AND free_period(a.account_id,now(),$4*60,a.eta)
  )
  SELECT jsonb_build_object('id',p.account_id,'alias',p.alias,'lang',p.lang,'device',p.device,'movement',p.movement,
@@ -160,7 +161,7 @@ pub(crate) async fn search(app: &App, q: &Nearby) -> Api<Vec<Value>> {
  FROM candidates p JOIN scores s ON s.id=p.account_id AND s.as_provider
  WHERE ST_DWithin(p.cell::geography,ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,$3)
  ORDER BY p.robot,p.eta=1 DESC,s.rating DESC,p.quality DESC,p.hourly LIMIT 100"#)
- .bind(q.lon).bind(q.lat).bind(f64::from(q.radius.unwrap_or(3000).clamp(200,30000))).bind(q.minutes.unwrap_or(15).clamp(15,120)).fetch_all(&app.db).await?;
+ .bind(q.lon).bind(q.lat).bind(f64::from(q.radius.unwrap_or(3000).clamp(200,30000))).bind(q.minutes.unwrap_or(15).clamp(15,120)).bind(q.kind.as_deref()!=Some("errand")).fetch_all(&app.db).await?;
     Ok(data)
 }
 async fn providers(State(app): State<App>, Query(q): Query<Nearby>) -> Api {

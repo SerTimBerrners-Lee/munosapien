@@ -65,6 +65,7 @@ export function Chat({ me, order, catalog, act, form, time, freeText, dialog }: 
   const [issue, report] = useState(false);
   const [voiceError, warn] = useState("");
   const last = useRef(-1);
+  const spokenDirection = useRef<number | null>(null);
   const recording = useRef<AbortController | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -106,6 +107,10 @@ export function Chat({ me, order, catalog, act, form, time, freeText, dialog }: 
     warn("");
     blocking.current = true;
     const controller = new AbortController();
+    const intent = customer
+      ? { control_version: order.control_version, issued_at: new Date(time).toISOString() }
+      : {};
+
     recording.current = controller;
     try {
       const message = await listen(language, controller.signal);
@@ -114,7 +119,7 @@ export function Chat({ me, order, catalog, act, form, time, freeText, dialog }: 
       setVoice(false);
       setText(message);
       await form.run(async () => {
-        await act(customer ? "command" : issue ? "issue" : "reply", { text: message });
+        await act(customer ? "command" : issue ? "issue" : "reply", { ...intent, text: message });
         setText("");
         report(false);
       });
@@ -132,11 +137,28 @@ export function Chat({ me, order, catalog, act, form, time, freeText, dialog }: 
   }, [recent]);
   useEffect(() => {
     const msg = messages.findLast((m) => m.actor !== me.id);
+
+    if (spokenDirection.current !== null) {
+      const direction = messages.find((item) => item.seq === spokenDirection.current);
+
+      if (!direction?.valid_until || Date.parse(direction.valid_until) <= time) {
+        spokenDirection.current = null;
+
+        if ("speechSynthesis" in window) speechSynthesis.cancel();
+      }
+    }
+
     if (!msg || msg.seq <= last.current) return;
+
     const fresh = time - Date.parse(msg.created_at) < 5500;
-    if (audio && fresh && (!msg.valid_until || Date.parse(msg.valid_until) > time)) say(msg.body, language);
+
+    if (audio && fresh && (!msg.valid_until || Date.parse(msg.valid_until) > time)) {
+      say(msg.body, language);
+      spokenDirection.current = msg.valid_until ? msg.seq : null;
+    }
+
     last.current = msg.seq;
-  }, [recent, language, audio, time, me.id]);
+  }, [recent, order.control_version, language, audio, time, me.id]);
 
   useEffect(() => {
     if (dialog) recording.current?.abort();

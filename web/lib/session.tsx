@@ -336,14 +336,14 @@ function Receipt({
             onClick={() =>
               void form.run(async () => {
                 await act("confirm");
-                if (!o.my_review) rate(true);
+                if (o.started_at && !o.my_review) rate(true);
               })
             }
           >
             Подтвердить оплату
           </button>
         )}
-        {!o.my_review && billed && (
+        {!o.my_review && o.started_at && billed && (
           <button className="second" onClick={() => rate(true)}>
             Оценить сеанс
           </button>
@@ -386,6 +386,8 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
   const [sheet, open] = useState<Sheet>("");
   const [point, setPoint] = useState<Point>();
   const [minutes, select] = useState(15);
+  const extension = useRef<{ key: string; duration: number; minutes: number } | null>(null);
+  const clockOffset = useRef(0);
   const [sharing, share] = useState<number | null>(null);
   const where = sharing !== null && sharing === order?.location_version;
   const [map, switchMap] = useState(false);
@@ -428,7 +430,13 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
             return { ...previous, valid_until: event.created_at };
           })
         : history;
-      const next = { ...current, events: [...retained.slice(-99), event] };
+      if (delivery.control_version < current.control_version) return true;
+
+      const next = {
+        ...current,
+        control_version: delivery.control_version,
+        events: [...retained.slice(-99), event],
+      };
 
       latest.current = next;
       setOrder(next);
@@ -442,7 +450,12 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
   const update = useCallback(
     (o: Order): void => {
       const current = latest.current;
-      if (current && Date.parse(o.server_time) < Date.parse(current.server_time)) return;
+      if (
+        current &&
+        (o.control_version < current.control_version ||
+          Date.parse(o.server_time) < Date.parse(current.server_time))
+      )
+        return;
       if (
         current &&
         current.status === o.status &&
@@ -453,9 +466,16 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
         void refresh().catch(() => {});
         open((s) => (s === "problem" && !o.my_case ? s : ""));
       }
+      if (current && current.duration !== o.duration) {
+        extension.current = null;
+        open((s) => (s === "extend" ? "" : s));
+        void refresh().catch(() => {});
+      }
+
       latest.current = o;
       setOrder(o);
-      syncClock(Date.parse(o.server_time) - Date.now());
+      clockOffset.current = Date.parse(o.server_time) - Date.now();
+      syncClock(clockOffset.current);
       failed("");
     },
     [refresh],
@@ -473,7 +493,15 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
 
   const act: Act = useCallback(
     async (name: string, data?: Record<string, unknown>): Promise<void> => {
-      const result = await action(id, name, data);
+      const context =
+        name === "command"
+          ? {
+              control_version: latest.current?.control_version,
+              issued_at: new Date(Date.now() + clockOffset.current).toISOString(),
+            }
+          : {};
+      const result = await action(id, name, { ...context, ...data });
+
       update(result);
     },
     [id, update],
@@ -679,10 +707,16 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
   const cost = Math.ceil((used * o.rate) / 3600);
   const deadline = Math.ceil((Date.parse(o.deadline) - time) / 1000);
   const charged = customer ? cost : cost - Math.floor(cost / 10);
+  const options = o.extension_minutes ?? [];
   const extra = Math.ceil((o.rate * (o.duration + minutes * 60)) / 3600) - o.amount;
+  const invitation = !customer && o.status === "pending";
+  const showEarnings = invitation || (!customer && o.status === "accepted");
+  const waitingForOwner = paused && o.kind === "errand" && o.paused_by === o.customer;
+  const canResume = customer && waitingForOwner;
+  const earnings = o.amount - Math.floor(o.amount / 10);
   const viewer = available && o.kind === "video";
   const picture = o.demo && viewer;
-  const n = o.events?.filter((e) => e.category === "command").length || 0;
+  const n = o.demo_scene;
   const scene = "/cities/" + o.city + (o.city === "tokyo" ? ["", "-b", "-c"][n % 3] : "") + ".webp";
   const mapVisible = !viewer || map;
   const validPhoto = o.events?.findLast(
@@ -700,6 +734,39 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
     reconnect((i) => i + 1);
   };
   const disableReady = !!o.ready_at || (actual && !connected);
+
+  function offerExtension(): void {
+    const next = options[0];
+
+    if (!next) return;
+
+    form.reset();
+    select(next);
+    extension.current = { key: crypto.randomUUID(), duration: o.duration, minutes: next };
+    open("extend");
+  }
+
+  async function extend(): Promise<void> {
+    const intent = extension.current;
+
+    if (!intent || intent.duration !== o.duration || !options.includes(intent.minutes)) return;
+
+    try {
+      await act("extend", {
+        minutes: intent.minutes,
+        expected_duration: intent.duration,
+        amount: extra,
+        request_key: intent.key,
+      });
+    } catch (error) {
+      await load();
+
+      if (latest.current?.duration === intent.duration) throw error;
+    }
+
+    closed();
+  }
+
   return (
     <>
       {report}
@@ -812,8 +879,8 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
                   <Hand size={21} />
                 </button>
               )}
-              {live && customer && (
-                <button className="round" title="Продлить" onClick={() => open("extend")}>
+              {live && customer && options.length > 0 && (
+                <button className="round" title="Продлить" onClick={offerExtension}>
                   <Plus size={22} />
                 </button>
               )}
@@ -824,12 +891,22 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
           <div className="call-info">
             <div className="flex between">
               <h2>{counterpart(o)}</h2>
-              <b>{money(started ? charged : o.amount)}</b>
+              <b>{showEarnings ? `До ${money(earnings)}` : money(started ? charged : o.amount)}</b>
             </div>
             <div className="flex muted">
               <MapPin size={16} />
               {o.label} · {shortTime(o.duration / 60)}
             </div>
+            {showEarnings && (
+              <>
+                <div className="flex">
+                  <b>{o.kind === "video" ? "Эфир с камерой" : "Поручение"}</b>
+                  {invitation && ` · подключение за ${o.eta} мин`}
+                </div>
+                {!invitation && !o.ready_at && <div>Подключиться до {when(o.deadline)}</div>}
+                <div className="muted">Доход после комиссии 10%</div>
+              </>
+            )}
             <p>{o.task}</p>
             {o.progress && (
               <div className="flex muted">
@@ -838,6 +915,15 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
               </div>
             )}
           </div>
+          {customer && o.delegated && (
+            <button
+              className="second"
+              disabled={form.busy}
+              onClick={() => void form.run(() => act("take_over"))}
+            >
+              Взять управление
+            </button>
+          )}
           <Warning text={network} retry={() => void load()} />
           <Warning text={mediaError} retry={retryMedia} />
           <Warning text={form.error} />
@@ -845,7 +931,7 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
           {!available && (
             <div className="waiting">
               <Clock3 size={34} strokeWidth={1.6} />
-              <h2>{statusText[o.status]}</h2>
+              <h2>{invitation ? "Время на ответ" : statusText[o.status]}</h2>
               <b className="countdown">{clock(deadline)}</b>
               {scheduled && <span>{when(o.scheduled_at)}</span>}
               {!customer && o.status === "pending" && (
@@ -879,13 +965,13 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
                       className="primary"
                       onClick={() => void form.run(() => act("ready"))}
                     >
-                      {paused ? "Продолжить" : "Я готов"}
+                      {paused && !waitingForOwner ? "Продолжить" : "Я готов"}
                     </button>
                   )}
                   {!customer && o.ready_at && !live && (
                     <span className="muted">Ждём подтверждения заказчика</span>
                   )}
-                  {customer && !live && viewer && (o.ready_at || picture) && (
+                  {customer && !live && (canResume || (viewer && (o.ready_at || picture))) && (
                     <button
                       disabled={form.busy || (actual && !connected)}
                       className="primary"
@@ -895,7 +981,9 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
                       {paused ? "Продолжить" : "Начать сеанс"}
                     </button>
                   )}
-                  {customer && !live && !viewer && <span className="muted">Ждём готовности исполнителя</span>}
+                  {customer && !live && !viewer && !canResume && (
+                    <span className="muted">Ждём готовности исполнителя</span>
+                  )}
                   {live && actual && !connected && customer && (
                     <button onClick={retryMedia} className="second">
                       Переподключиться
@@ -1048,23 +1136,33 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
         {sheet === "extend" && (
           <Modal title="Продлить сеанс" close={closed}>
             <div className="stack">
-              <Segments items={[15, 30, 60]} selected={minutes} change={select} label={shortTime} />
-              <div className="statement">
-                Доплата<b>{money(extra)}</b>
-              </div>
-              <Warning text={form.error} />
-              <button
-                disabled={form.busy}
-                className="primary"
-                onClick={() =>
-                  void form.run(async () => {
-                    await act("extend", { minutes, amount: extra });
-                    closed();
-                  })
-                }
-              >
-                Продлить за {money(extra)}
-              </button>
+              {options.length > 0 && (
+                <Segments
+                  items={options}
+                  selected={minutes}
+                  change={(value) => {
+                    if (form.busy || minutes === value) return;
+
+                    select(value);
+                    extension.current = { key: crypto.randomUUID(), duration: o.duration, minutes: value };
+                    form.reset();
+                  }}
+                  label={shortTime}
+                />
+              )}
+              {options.includes(minutes) ? (
+                <>
+                  <div className="statement">
+                    Доплата<b>{money(extra)}</b>
+                  </div>
+                  <Warning text={form.error} />
+                  <button disabled={form.busy} className="primary" onClick={() => void form.run(extend)}>
+                    Продлить за {money(extra)}
+                  </button>
+                </>
+              ) : (
+                <Warning text="Выбранное время уже недоступно" />
+              )}
             </div>
           </Modal>
         )}

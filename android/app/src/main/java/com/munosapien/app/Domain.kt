@@ -286,6 +286,15 @@ data class Order(val raw: JSONObject) {
     val ended = !active && status !in listOf("open", "pending")
     val ready = !raw.isNull("ready_at")
     val reviewed = raw.optBoolean("my_review")
+    val hasStarted = !raw.isNull("started_at")
+    val delegated = raw.optBoolean("delegated")
+    val controlVersion = raw.optLong("control_version")
+    val invitation = !customer && status == "pending"
+    val customerPause = !video && status == "paused" && !raw.isNull("paused_by") &&
+        raw.optString("paused_by") == raw.optString("customer")
+    val extensionMinutes = raw.optJSONArray("extension_minutes")?.let { values ->
+        List(values.length()) { values.getInt(it) }
+    }.orEmpty()
     val amount = raw.getLong("amount")
     val rate = raw.optLong("rate")
     val finalCost = raw.getLong("final_cost")
@@ -295,12 +304,20 @@ data class Order(val raw: JSONObject) {
     val deadline = epoch(raw.getString("deadline"))
     val events = raw.optJSONArray("events")?.objects()?.map(::Event).orEmpty()
     val progress = raw.optJSONObject("progress")
-    val targetName = statuses[status] ?: status
+    val targetName = if (invitation) "Время на ответ" else statuses[status] ?: status
     val server = Instant.parse(raw.getString("server_time"))
-    private var clockOffset = server.epochSecond - Instant.now().epochSecond
+    private var offsetMillis = server.toEpochMilli() - System.currentTimeMillis()
+
+    fun commandContext() = json(
+        "control_version" to controlVersion,
+        "issued_at" to Instant.now().plusMillis(offsetMillis).toString(),
+    )
 
     fun receive(delivery: JSONObject): Order? {
         if (delivery.optString("id") != id || delivery.optString("status") != status) return null
+
+        val version = delivery.optLong("control_version", controlVersion)
+        if (version < controlVersion) return this
 
         val latest = Event(delivery.getJSONObject("event"))
         if (latest.seq <= (events.lastOrNull()?.seq ?: 0L)) return this
@@ -321,10 +338,11 @@ data class Order(val raw: JSONObject) {
         val next = JSONObject()
         raw.keys().forEach { key -> if (key != "events") next.put(key, raw.get(key)) }
         next.put("events", retained)
-        return Order(next).also { it.clockOffset = clockOffset }
+        next.put("control_version", version)
+        return Order(next).also { it.offsetMillis = offsetMillis }
     }
 
-    fun now(local: Long) = local + clockOffset
+    fun now(local: Long) = local + offsetMillis / 1000
 
     fun used(now: Long): Int {
         val extra = raw.maybe("timer_start")?.let { (now - epoch(it)).coerceAtLeast(0) } ?: 0L

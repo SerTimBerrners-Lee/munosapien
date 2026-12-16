@@ -416,6 +416,7 @@ export function Discover({ me, cities, health, nav, login, version }: Props): Re
                   <div className="grow">
                     <div className="flex alias">
                       {p.alias}
+                      {p.demo && <small>Демо</small>}
                       {(p.reviews > 0 || p.rating < 5) && (
                         <span className="rating">
                           <Star size={13} fill="currentColor" />
@@ -516,7 +517,8 @@ function Checkout({
   nav: Nav;
 }): ReactElement {
   const [kind, setKind] = useState<"video" | "errand">("video");
-  const [task, setTask] = useState("Прогулка по району");
+  const [draft, setDraft] = useState<string | null>(null);
+  const task = draft ?? (kind === "video" ? "Прогулка по району" : "Уточните стоимость товара");
   const [value, setValue] = useState("10");
   const [startAt, setStartAt] = useState("");
   const key = useRef("");
@@ -533,6 +535,7 @@ function Checkout({
       lat: point.lat,
       lon: point.lon,
       provider: person?.id ?? null,
+      eta: person?.eta,
       minutes,
       kind,
       task,
@@ -571,19 +574,16 @@ function Checkout({
         <Segments
           items={["video", "errand"] as const}
           selected={kind}
-          change={(k) => {
-            setKind(k);
-            setTask(k === "video" ? "Прогулка по району" : "Уточните стоимость товара");
-          }}
+          change={setKind}
           label={(v) => (v === "video" ? "С эфиром" : "Поручение")}
         />
         <label>
           Задача
-          <textarea rows={2} maxLength={650} value={task} onChange={(e) => setTask(e.target.value)} />
+          <textarea rows={2} maxLength={650} value={task} onChange={(e) => setDraft(e.target.value)} />
         </label>
         <div className="chips">
           {["Прогулка по району", "Покажите указанное место", "Уточните стоимость товара"].map((v) => (
-            <button key={v} onClick={() => setTask(v)}>
+            <button key={v} onClick={() => setDraft(v)}>
               {v}
             </button>
           ))}

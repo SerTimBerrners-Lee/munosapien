@@ -25,16 +25,24 @@ struct CommandsView: View {
     private var messages: [Message] {
         order.events?.filter { $0.chat && ($0.actor == me.id || $0.valid(now)) } ?? []
     }
+    private var incoming: Message? {
+        guard let last = order.events?.last(where: { $0.chat && $0.actor != me.id }),
+            last.valid(now)
+        else { return nil }
+        return last
+    }
     private var choices: [String] {
         if order.viewer {
             return catalog.questions + (order.live ? catalog.directions.filter { !directions.contains($0) } : [])
         }
         return catalog.answers.filter { reasons.contains($0) == issue }
     }
-    private func send(_ text: String) {
+    private func send(_ text: String, context: [String: Any] = [:]) {
         guard !text.isEmpty else { return }
         draft = text
-        model.act(action, ["text": text]) {
+        var payload = context
+        payload["text"] = text
+        model.act(action, payload) {
             draft = ""
             issue = false
         }
@@ -82,7 +90,8 @@ struct CommandsView: View {
             HStack(spacing: 6) {
                 RoundButton(icon: voice.hearing ? "waveform" : "mic.fill", label: "Голосовой ввод", dark: voice.hearing)
                 {
-                    voice.listen(me.lang, send: send)
+                    let context = order.viewer ? order.commandContext(at: Date().addingTimeInterval(model.offset)) : [:]
+                    voice.listen(me.lang) { send($0, context: context) }
                 }
                 TextField(issue ? "Причина отказа" : "Сообщение", text: $draft, axis: .vertical).lineLimit(1...4)
                     .field()
@@ -95,13 +104,16 @@ struct CommandsView: View {
                 if !enabled { voice.stop() }
             }.small()
         }
-        .onChange(of: messages.last?.id, initial: true) { _, _ in
-            if let message = messages.last(where: { $0.actor != me.id }), message.seq > spoken {
-                if enabled && message.valid(now) && now.timeIntervalSince(message.createdAt.time) < 6 {
-                    voice.speak(message.body, language: me.lang)
-                }
-                spoken = message.seq
+        .onChange(of: incoming?.id, initial: true) { _, _ in
+            guard let message = incoming else {
+                voice.silence()
+                return
             }
+            guard message.seq > spoken else { return }
+            if enabled && now.timeIntervalSince(message.createdAt.time) < 6 {
+                voice.speak(message.body, language: me.lang)
+            }
+            spoken = message.seq
         }
         .onChange(of: order.status) { _, _ in voice.stop() }
         .onDisappear { voice.stop() }
@@ -120,6 +132,8 @@ struct SessionView: View {
     @State private var showMap = false
     @State private var now = Date.now
     @State private var minutes = 15
+    @State private var extensionKey = UUID().uuidString
+    @State private var originalDuration = 0
     @State private var reason = "Не могу подключиться"
 
     private var time: Date { now.addingTimeInterval(model.offset) }
@@ -134,6 +148,7 @@ struct SessionView: View {
     private var tick: Bool { model.active && order.live && (!real || stream.connected) }
     private var used: Int { order.used(time) }
     private var amount: Int64 {
+        if !order.viewer && !order.started { return order.amount - order.amount / 10 }
         if !order.started { return order.amount }
         let priceNow = price(order.rate ?? 0, seconds: used)
         return order.viewer ? priceNow : priceNow - priceNow / 10
@@ -143,7 +158,7 @@ struct SessionView: View {
         order.live && order.events?.contains { $0.code == "photo_ready" && $0.validUntil != nil && $0.valid(time) } == true
     }
     private var photoSlug: String {
-        let n = order.events?.filter { $0.category == "command" }.count ?? 0
+        let n = order.demoScene
         return order.city == "tokyo" ? "tokyo" + ["", "-b", "-c"][n % 3] : order.city
     }
 
@@ -180,6 +195,9 @@ struct SessionView: View {
                             }
                         }
                     }
+                }
+                .onChange(of: order.duration) { _, _ in
+                    if selected == .extend { selected = nil }
                 }
                 .onChange(of: order.status) { _, state in
                     if state == "paused" {
@@ -253,8 +271,13 @@ struct SessionView: View {
                         Button("Завершить") { selected = .finish }
                             .padding(13).font(.subheadline.bold()).foregroundStyle(.white)
                             .background(Color.danger, in: Capsule())
-                        if order.viewer && order.live && order.duration < 7200 {
-                            RoundButton(icon: "plus", label: "Продлить", white: true) { selected = .extend }
+                        if order.viewer && order.live, let first = order.extensionMinutes?.first {
+                            RoundButton(icon: "plus", label: "Продлить", white: true) {
+                                originalDuration = order.duration
+                                minutes = first
+                                extensionKey = UUID().uuidString
+                                selected = .extend
+                            }
                         }
                         if !order.viewer {
                             RoundButton(
@@ -277,10 +300,23 @@ struct SessionView: View {
                 HStack {
                     Text(order.other).font(.title3.bold())
                     Spacer()
-                    Text(amount.money()).fontWeight(.semibold)
+                    Text((!order.viewer && !order.started ? "До " : "") + amount.money()).fontWeight(.semibold)
                 }
                 Text(order.label + " · " + minutesText(order.duration / 60)).small()
+                if !order.viewer && !order.started {
+                    Text(order.video ? "Эфир с камерой" : "Поручение").font(.headline)
+                    if order.invitation, let eta = order.eta {
+                        Text("Подключение за \(eta) мин").small()
+                    } else if order.readyAt == nil {
+                        Text("Подключиться до " + order.deadline.time.formatted(date: .abbreviated, time: .shortened)).small()
+                    }
+                    Text("Доход после комиссии 10%").small()
+                }
                 if !order.live || !order.viewer { Text(order.task) }
+                if order.delegated {
+                    Button("Взять управление") { model.act("take_over") }
+                        .buttonStyle(PrimaryStyle(secondary: true)).disabled(model.busy)
+                }
                 if !ready { Text("Начало " + order.scheduledAt.time.formattedTime()).small() }
                 if let progress = order.progress { Text(progress.label(time)).small() }
                 if !order.active {
@@ -332,10 +368,11 @@ struct SessionView: View {
         }
         if !order.live {
             if !order.viewer && order.readyAt == nil && (!real || stream.connected) {
-                Button("Я готов") { model.act("ready") }.buttonStyle(PrimaryStyle()).disabled(model.busy)
+                Button(order.started && !order.customerPause ? "Продолжить" : "Я готов") { model.act("ready") }
+                    .buttonStyle(PrimaryStyle()).disabled(model.busy)
             }
             if !order.viewer && order.readyAt != nil { Text("Ждём подтверждения заказчика").small() }
-            if order.viewer && feed && (order.readyAt != nil || order.demo) {
+            if order.viewer && (order.customerPause || (feed && (order.readyAt != nil || order.demo))) {
                 Button(order.started ? "Продолжить" : "Начать сеанс") { model.act("start") }
                     .buttonStyle(PrimaryStyle()).disabled(model.busy || (real && !stream.connected))
             }
@@ -397,12 +434,23 @@ struct SessionView: View {
                 }.sheetHeader("Изменить точку?").presentationDetents([.medium])
             }
         case .extend:
-            let available = [15, 30, 60].filter { order.duration + $0 * 60 <= 7200 }
+            let available = order.extensionMinutes ?? []
             VStack(alignment: .leading, spacing: 17) {
-                Segments(items: available, selected: $minutes, title: minutesText)
-                Button("Продлить за " + order.extra(minutes).money()) {
-                    model.act("extend", ["minutes": minutes, "amount": order.extra(minutes)]) { selected = nil }
-                }.buttonStyle(PrimaryStyle()).disabled(!available.contains(minutes) || model.busy)
+                if !available.isEmpty {
+                    Segments(items: available, selected: $minutes, title: minutesText)
+                        .disabled(model.busy)
+                        .onChange(of: minutes) { _, _ in extensionKey = UUID().uuidString }
+                }
+                if available.contains(minutes) && order.duration == originalDuration {
+                    Button("Продлить за " + order.extra(minutes).money()) {
+                        model.act("extend", [
+                            "minutes": minutes, "amount": order.extra(minutes),
+                            "expected_duration": originalDuration, "request_key": extensionKey,
+                        ]) { selected = nil }
+                    }.buttonStyle(PrimaryStyle()).disabled(model.busy)
+                } else {
+                    Text("Выбранное время уже недоступно").small()
+                }
             }.sheetHeader("Продлить сеанс").presentationDetents([.medium])
         case .photo:
             ReceivedPhoto(id: order.id).onChange(of: received) { _, ready in if !ready { selected = nil } }

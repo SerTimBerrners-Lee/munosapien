@@ -126,6 +126,7 @@ export type Delivery = {
   id: string;
   status: Status;
   supersedes: boolean;
+  control_version: number;
   event: OrderEvent;
 };
 
@@ -147,6 +148,13 @@ export type Order = Point & {
   reserved: number;
   reason_text: string | null;
   location_version: number | null;
+  control_version: number;
+  paused_by: string | null;
+  started_at: string | null;
+  delegated: boolean;
+  extension_minutes?: number[];
+  demo_scene: number;
+  eta: number | null;
   customer_rating: number | null;
   elapsed: number;
   rate: number;
@@ -241,10 +249,18 @@ export function money(value: number, precision = 4): string {
   return (value / GRAM).toLocaleString("ru-RU", { maximumFractionDigits: precision }) + " GRAM";
 }
 
-export function nanos(input: string): number {
+export function parseGram(input: string): number | null {
   const amount = input.trim().replace(",", ".");
-  if (!/^\d{1,5}(\.\d{0,9})?$/.test(amount)) return 0;
-  return Math.round(Number(amount) * GRAM);
+
+  if (!/^\d{1,5}(?:\.\d{1,9})?$/.test(amount)) return null;
+
+  const [whole, fraction = ""] = amount.split(".");
+
+  return Number(whole) * GRAM + Number(fraction.padEnd(9, "0"));
+}
+
+export function nanos(input: string): number {
+  return parseGram(input) ?? 0;
 }
 
 export function shortTime(minutes: number): string {

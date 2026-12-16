@@ -10,7 +10,7 @@ final class DomainTests: XCTestCase {
         let stop = Message(
             actor: "A", code: "STOP", body: "Stop", category: "command",
             createdAt: "2026-03-11T00:00:02Z", seq: 11, validUntil: "2026-03-11T00:00:07Z")
-        let delivery = Delivery(id: "test", status: "live", supersedes: true, event: stop)
+        let delivery = Delivery(id: "test", status: "live", supersedes: true, controlVersion: 2, event: stop)
         let history = delivery.merged(with: [move])
         XCTAssertFalse(history[0].valid(stop.createdAt.time))
         XCTAssertTrue(history[1].valid(stop.createdAt.time))
@@ -21,6 +21,31 @@ final class DomainTests: XCTestCase {
         XCTAssertEqual("0,000000001".nanos, 1)
         XCTAssertEqual("12.5".nanos, 12_500_000_000)
         for value in ["-3", ".", "0.1234567890", "1e-8", "∞", "1,5,0"] { XCTAssertEqual(value.nanos, 0) }
+    }
+
+    func testPausedOrderAndCommandTime() throws {
+        let wire = #"""
+            {
+              "id":"a","customer":"b","customer_name":"Max","city":"tokyo","label":"Tokyo","task":"Walk",
+              "status":"paused","paused_by":"b","kind":"errand","my_role":"customer","control_version":4,
+              "demo_scene":0,"delegated":true,"demo":false,"my_review":false,"lat":35.6,"lon":139.7,
+              "amount":6000000000,"fee":0,"final_cost":0,"rate":12000000000,"duration":1800,"elapsed":20,
+              "scheduled_at":"2026-03-01T10:00:00Z","deadline":"2026-03-01T10:02:20Z",
+              "server_time":"2026-03-01T10:00:25Z","created_at":"2026-03-01T10:00:00Z"
+            }
+            """#
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let order = try decoder.decode(Order.self, from: Data(wire.utf8))
+        let sent = order.serverTime.time.addingTimeInterval(0.25)
+        let context = order.commandContext(at: sent)
+        let issued = try XCTUnwrap(context["issued_at"] as? String)
+        XCTAssertEqual(issued.time.timeIntervalSince(sent), 0, accuracy: 0.001)
+        XCTAssertEqual(context["control_version"] as? Int64, 4)
+        XCTAssertTrue(order.customerPause)
+        XCTAssertTrue(order.delegated)
+        XCTAssertEqual(order.used(sent.addingTimeInterval(35)), 20)
+        XCTAssertEqual(order.extra(15), 3 * gram)
     }
 
     func testPrice() {

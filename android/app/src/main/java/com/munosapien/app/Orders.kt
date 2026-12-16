@@ -193,10 +193,10 @@ fun Receipt(model: AppModel, o: Order) {
             Small("Автоматический расчёт " + localTime(o.deadline))
             if (o.customer)
                 Action("Подтвердить оплату", enabled = !model.busy) {
-                    model.act("confirm") { if (!o.reviewed) review = true }
+                    model.act("confirm") { if (o.hasStarted && !o.reviewed) review = true }
                 }
         }
-        if (billed && !o.reviewed) Action("Оценить сеанс", secondary = true) { review = true }
+        if (billed && o.hasStarted && !o.reviewed) Action("Оценить сеанс", secondary = true) { review = true }
         if (o.reviewed) Small("Оценка отправлена")
         val dispute = o.raw.optJSONObject("my_case")
         if (dispute != null) Text(dispute.maybe("resolution") ?: "Жалоба принята")

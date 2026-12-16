@@ -231,6 +231,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     private fun updateCurrent(order: Order) {
         val prev = current
+        if (prev?.id == order.id && order.controlVersion < prev.controlVersion) return
         if (
             prev != null &&
                 prev.id == order.id &&
@@ -424,6 +425,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 json(
                     "request_key" to key,
                     "provider" to selected?.id,
+                    "eta" to selected?.eta,
                     "city" to destination.city.slug,
                     "lat" to destination.point.lat,
                     "lon" to destination.point.lon,
@@ -450,18 +452,35 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         extra: JSONObject = json(),
         id: String? = current?.id,
         after: () -> Unit = {},
-    ) = task {
-        val order = id ?: return@task
-        val data = extra.put("action", name).put("request_key", requestId())
-        val result = Order(api.post("/orders/$order/actions", data))
-        if (current?.id == order || page == Page.ORDERS) {
-            updateCurrent(result)
-            if (page != Page.ROOM) navigate(Page.ROOM)
+    ) {
+        val order = id ?: return
+        val data = extra.put("action", name)
+        if (!data.has("request_key")) data.put("request_key", requestId())
+        if (name == "command" && !data.has("issued_at")) {
+            val context = current?.takeIf { it.id == order }?.commandContext() ?: return
+            data.put("control_version", context.getLong("control_version"))
+            data.put("issued_at", context.getString("issued_at"))
         }
-        after()
-        if (name !in listOf("command", "reply", "issue")) {
-            syncOrders()
-            profile()
+
+        task {
+            val result = try {
+                Order(api.post("/orders/$order/actions", data))
+            } catch (error: Exception) {
+                if (error is CancellationException || name != "extend") throw error
+                activeOrder()
+                val refreshed = current
+                if (refreshed?.id != order || refreshed.duration <= data.getInt("expected_duration")) throw error
+                refreshed
+            }
+            if (current?.id == order || page == Page.ORDERS) {
+                updateCurrent(result)
+                if (page != Page.ROOM) navigate(Page.ROOM)
+            }
+            after()
+            if (name !in listOf("command", "reply", "issue")) {
+                syncOrders()
+                profile()
+            }
         }
     }
 

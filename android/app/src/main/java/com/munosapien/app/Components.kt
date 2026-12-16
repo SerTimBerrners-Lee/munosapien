@@ -318,7 +318,7 @@ fun ErrorText(message: String) {
 }
 
 @Composable
-fun Voice(lang: String, onFailure: (String) -> Unit, onText: (String) -> Unit) {
+fun Voice(lang: String, onFailure: (String) -> Unit, onText: (String) -> Unit, onStart: () -> Unit = {}) {
     val context = LocalContext.current
     val report by rememberUpdatedState(onFailure)
     val deliver by rememberUpdatedState(onText)
@@ -360,6 +360,7 @@ fun Voice(lang: String, onFailure: (String) -> Unit, onText: (String) -> Unit) {
                         )
                             SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
                         else SpeechRecognizer.createSpeechRecognizer(context)
+                    onStart()
                     session = recognizer
                     recognizer.setRecognitionListener(
                         object : RecognitionListener {
