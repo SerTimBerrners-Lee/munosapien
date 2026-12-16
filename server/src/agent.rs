@@ -97,7 +97,7 @@ fn tools() -> Vec<Tool> {
         descriptor(
             "create_order",
             "Reserve funds for a real-world task authorized by the user. Omit provider for an open offer. Reuse request_key on retries. An errand runs without live video.",
-            json!({"request_key":id,"provider":id,"city":{"type":"string"},"label":{"type":"string"},"lat":lat,"lon":lon,"minutes":minutes,"budget":{"type":"integer","description":"Exact quote in nanoGRAM, or cap for an open offer"},"task":{"type":"string"},"scheduled_at":{"type":"string","format":"date-time"}}),
+            json!({"request_key":id,"provider":id,"eta":{"type":"integer","minimum":1,"maximum":10},"city":{"type":"string"},"label":{"type":"string"},"lat":lat,"lon":lon,"minutes":minutes,"budget":{"type":"integer","description":"Exact quote in nanoGRAM, or cap for an open offer"},"task":{"type":"string"},"scheduled_at":{"type":"string","format":"date-time"}}),
             &[
                 "request_key",
                 "city",
@@ -159,9 +159,15 @@ fn tools() -> Vec<Tool> {
         ),
         descriptor(
             "extend_order",
-            "Reserve extra nanoGRAM for the approved extension. Ask for user approval first.",
-            json!({"order_id":id,"request_key":id,"minutes":{"type":"integer","enum":[15,30,60]},"amount":{"type":"integer"}}),
-            &["order_id", "request_key", "minutes", "amount"],
+            "Ask for approval first. Use duration in seconds and extension_minutes from get_status. Reuse request_key on retries.",
+            json!({"order_id":id,"request_key":id,"expected_duration":{"type":"integer"},"minutes":{"type":"integer","enum":[15,30,60]},"amount":{"type":"integer"}}),
+            &[
+                "order_id",
+                "request_key",
+                "minutes",
+                "amount",
+                "expected_duration",
+            ],
         ),
         descriptor(
             "finish_order",
@@ -177,7 +183,7 @@ fn tools() -> Vec<Tool> {
         ),
     ];
     for name in ["send_instruction", "ask_question", "send_message"] {
-        items.push(descriptor(name,"Send one natural-language instruction or question. Translated and checked by the service.",json!({"order_id":id,"request_key":id,"text":{"type":"string","minLength":1,"maxLength":650}}),&["order_id","request_key","text"]));
+        items.push(descriptor(name,"Send one checked instruction or question. For movement use control_version and issued_at (server_time) from a fresh get_status within 5 seconds. Never replay stale motion. Stop needs no preparation.",json!({"order_id":id,"request_key":id,"control_version":{"type":"integer"},"issued_at":{"type":"string","format":"date-time"},"text":{"type":"string","minLength":1,"maxLength":650}}),&["order_id","request_key","text"]));
     }
     items
 }
@@ -245,6 +251,9 @@ fn summary(mut row: Value, preview: usize) -> Value {
             "scheduled_at",
             "deadline",
             "duration",
+            "extension_minutes",
+            "control_version",
+            "eta",
             "rate",
             "amount",
             "seconds_used",
@@ -277,7 +286,7 @@ async fn history(
         'speaker',CASE WHEN e.actor IS NULL THEN 'system' WHEN e.actor=$1 THEN 'customer' ELSE 'provider' END,
         'body',nullif(CASE WHEN e.actor=$1 OR e.body_local='' THEN e.body ELSE e.body_local END,'')
        )) FROM events e JOIN orders o ON o.id=e.order_id
-       WHERE o.customer=$1 AND o.id=$2 AND o.agent_id=$3 AND ($4::bigint IS NULL OR e.seq>$4)
+       WHERE o.customer=$1 AND o.id=$2 AND o.agent_id=$3 AND NOT o.taken_over AND ($4::bigint IS NULL OR e.seq>$4)
          AND (NOT $5 OR e.category<>'status')
        ORDER BY e.seq {direction} LIMIT $6"#))
        .bind(user.id).bind(id).bind(user.agent).bind(after).bind(messages_only).bind(take+1).fetch_all(&app.db).await?;
@@ -355,6 +364,7 @@ async fn execute(
             json!({"cities":data.into_iter().map(|c|project(c,&["slug","name","country","iso","district","lat","lon","timezone","online"])).collect::<Vec<_>>()})
         }
         "find_sapiens" => {
+            args["kind"] = json!("errand");
             json!({"providers":people::search(app,&decode(&args)?).await?.into_iter().filter(|v|v["id"]!=json!(user.id)).collect::<Vec<_>>() })
         }
         "get_price" => {
@@ -363,15 +373,17 @@ async fn execute(
             if !matches!(minutes, 15 | 30 | 60 | 120) {
                 return Err(bad("Проверьте время"));
             }
-            let price: i64 = sqlx::query_scalar(
-                "SELECT hourly FROM available WHERE account_id=$1 AND max_minutes>=$2",
+            let (price, eta): (i64, i32) = sqlx::query_as(
+                "SELECT hourly,eta FROM available WHERE account_id=$1 AND max_minutes>=$2
+                AND fits_booking(timezone,from_hour,to_hour,now(),$2*60,eta,false)
+                AND free_period(account_id,now(),$2*60,eta)",
             )
             .bind(id)
             .bind(minutes)
             .fetch_optional(&app.db)
             .await?
             .ok_or_else(missing)?;
-            json!({"amount":pricing::quote(price,minutes*60),"unit":"nanoGRAM","minutes":minutes})
+            json!({"amount":pricing::quote(price,minutes*60),"unit":"nanoGRAM","minutes":minutes,"eta":eta})
         }
         "create_order" => {
             client.require("order")?;
@@ -455,11 +467,6 @@ async fn execute(
                     } else {
                         row["final_cost"].clone()
                     };
-                    if let Some(at) = row["progress"]["at"].as_i64()
-                        && Utc::now().timestamp() - at > 45
-                    {
-                        row["progress"]["status"] = json!("stale");
-                    }
                     match tool {
                         "get_location" => {
                             json!({"progress":row["progress"],"server_time":row["server_time"]})

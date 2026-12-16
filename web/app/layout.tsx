@@ -1,9 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode, ReactElement } from "react";
 import "@fontsource-variable/inter/index.css";
-import "maplibre-gl/dist/maplibre-gl.css";
-import "./base.css";
-import "./session.css";
 
 export const metadata: Metadata = {
   title: "Munosapien",

@@ -1,10 +1,12 @@
 FROM node:24-bookworm-slim AS web
 ENV NEXT_TELEMETRY_DISABLED=1
-WORKDIR /build
+WORKDIR /build/web
 RUN npm install --global pnpm@11.22.0
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
+COPY shared/commands.json /build/shared/commands.json
 COPY web/ ./
+ARG NEXT_PUBLIC_SITE_URL
 RUN pnpm build
 
 FROM rust:1.97.1-bookworm AS server
@@ -18,7 +20,7 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && apt-get clean
 WORKDIR /app
 COPY --from=server /build/target/release/munosapien /usr/local/bin/munosapien
-COPY --from=web /build/out/ /app/web/out/
+COPY --from=web /build/web/out/ /app/web/out/
 # Require an explicit deployment environment and credentials at startup.
 ENV MUNO_MODE=testnet MUNO_LISTEN=0.0.0.0:3815 WEB_ROOT=/app/web/out
 USER 10001:10001

@@ -136,7 +136,7 @@ async fn lifecycle_conservation_and_retries(db: PgPool) {
     assert_eq!(me["held"], 6 * GRAM);
     api.action(id, &api.provider, "accept").await;
     api.action(id, &api.provider, "ready").await;
-    let control = json!({"action":"command","request_key":Uuid::new_v4(),"text":"посмотри налево"});
+    let control = json!({"action":"command","request_key":Uuid::new_v4(),"text":"посмотри налево","control_version":0,"issued_at":chrono::Utc::now()});
     let response = api
         .post(
             &format!("/orders/{id}/actions"),
@@ -493,8 +493,25 @@ async fn pauses_and_no_show(db: PgPool) {
     a.clock(&id, 200).await;
     let pause = a.action(&id, &a.customer, "pause").await;
     assert_eq!(pause["elapsed"], 200);
+    assert_eq!(pause["paused_by"], json!(a.me));
+    let waiting = a.action(&id, &a.provider, "ready").await;
+    assert_eq!(waiting["status"], "paused");
+    assert_eq!(waiting["elapsed"], 200);
+    assert!(waiting["timer_start"].is_null());
+    let resumed = a.action(&id, &a.customer, "start").await;
+    assert_eq!(resumed["status"], "live");
+    assert!(resumed["paused_by"].is_null());
+    a.action(&id, &a.provider, "pause").await;
+    a.request(
+        &format!("/orders/{id}/actions"),
+        &a.customer,
+        Some(json!({"action":"start","request_key":Uuid::new_v4()})),
+        409,
+    )
+    .await;
+    a.action(&id, &a.provider, "ready").await;
     let end = a.action(&id, &a.provider, "finish").await;
-    assert_eq!(end["elapsed"], 200);
+    assert!(end["elapsed"].as_i64().unwrap() >= 200);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -562,8 +579,7 @@ async fn booking_windows_and_extensions(db: PgPool) {
     let now = a.create().await;
     a.action(&now, &a.provider, "accept").await;
     a.action(&now, &a.provider, "ready").await;
-    let extension =
-        json!({"action":"extend","request_key":Uuid::new_v4(),"minutes":15,"amount":3*GRAM});
+    let extension = json!({"action":"extend","request_key":Uuid::new_v4(),"minutes":15,"amount":3*GRAM,"expected_duration":1800});
     a.request(
         &format!("/orders/{now}/actions"),
         &a.customer,
@@ -573,9 +589,22 @@ async fn booking_windows_and_extensions(db: PgPool) {
     .await;
     assert_eq!(a.get("/me", &a.customer).await["held"], 12 * GRAM);
     a.action(future, &a.customer, "cancel").await;
-    a.post(&format!("/orders/{now}/actions"), &a.customer, extension)
+    let path = format!("/orders/{now}/actions");
+    let original = a.get(&format!("/orders/{now}"), &a.customer).await;
+    assert_eq!(original["extension_minutes"], json!([15, 30, 60]));
+    let extended = a.post(&path, &a.customer, extension.clone()).await;
+    let retried = a.post(&path, &a.customer, extension.clone()).await;
+    assert_eq!(extended["duration"], 2700);
+    assert_eq!(retried["duration"], 2700);
+    let mut another = extension;
+    another["request_key"] = json!(Uuid::new_v4());
+    a.request(&path, &a.customer, Some(another.clone()), 409)
         .await;
     assert_eq!(a.get("/me", &a.customer).await["held"], 9 * GRAM);
+    another["expected_duration"] = json!(2700);
+    let new_order = a.post(&path, &a.customer, another).await;
+    assert_eq!(new_order["duration"], 3600);
+    assert_eq!(a.get("/me", &a.customer).await["held"], 12 * GRAM);
 }
 
 #[sqlx::test(migrations = "./migrations")]
@@ -632,7 +661,7 @@ async fn localization_and_command_expiry(db: PgPool) {
         .post(
             &path,
             &a.customer,
-            json!({"action":"command","request_key":Uuid::new_v4(),"text":"прямо"}),
+            json!({"action":"command","request_key":Uuid::new_v4(),"text":"прямо","control_version":0,"issued_at":chrono::Utc::now()}),
         )
         .await;
     assert_eq!(
@@ -745,6 +774,374 @@ async fn photo_requires_fresh_consent_after_a_pause(db: PgPool) {
         read(&a.customer).await.unwrap().status(),
         StatusCode::NOT_FOUND
     );
+}
+
+fn movement(order: &Value) -> Value {
+    json!({"action":"command","code":"MOVE_FORWARD","control_version":order["control_version"],
+           "issued_at":chrono::Utc::now(),"request_key":Uuid::new_v4()})
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn directions_never_outlive_intent(db: PgPool) {
+    let a = Api::new(db).await;
+    let id = a.create().await;
+    let path = format!("/orders/{id}/actions");
+    a.action(&id, &a.provider, "accept").await;
+    let live = a.action(&id, &a.provider, "ready").await;
+    let delayed = movement(&live);
+    let stop = a
+        .post(
+            &path,
+            &a.customer,
+            json!({"action":"command","code":"STOP","request_key":Uuid::new_v4()}),
+        )
+        .await;
+    assert_eq!(stop["control_version"], 1);
+    a.request(&path, &a.customer, Some(delayed), 409).await;
+    let mut expired = movement(&stop);
+    expired["issued_at"] = json!(chrono::Utc::now() - chrono::Duration::seconds(6));
+    a.request(&path, &a.customer, Some(expired), 409).await;
+    a.request(
+        &path,
+        &a.customer,
+        Some(json!({"action":"command","text":"прямо","request_key":Uuid::new_v4()})),
+        409,
+    )
+    .await;
+
+    let mut fresh = movement(&stop);
+    let now = chrono::Utc::now();
+    fresh["issued_at"] = json!(now - chrono::Duration::seconds(3));
+    let moved = a.post(&path, &a.customer, fresh).await;
+    let expires = moved["events"].as_array().unwrap().last().unwrap()["valid_until"]
+        .as_str()
+        .unwrap();
+    assert!(
+        expires.parse::<chrono::DateTime<chrono::Utc>>().unwrap()
+            <= now + chrono::Duration::seconds(2)
+    );
+    let before_refusal = movement(&moved);
+    let blocked = a
+        .post(
+            &path,
+            &a.provider,
+            json!({"action":"issue","code":"BLOCKED","request_key":Uuid::new_v4()}),
+        )
+        .await;
+    a.request(&path, &a.customer, Some(before_refusal), 409)
+        .await;
+
+    let before_pause = movement(&blocked);
+    a.action(&id, &a.provider, "pause").await;
+    let again = a.action(&id, &a.provider, "ready").await;
+    a.request(&path, &a.customer, Some(before_pause), 409).await;
+    let moved = a.post(&path, &a.customer, movement(&again)).await;
+    let destination = a
+        .post(
+            &path,
+            &a.customer,
+            json!({"action":"destination","lat":35.658,"lon":139.701,"request_key":Uuid::new_v4()}),
+        )
+        .await;
+    a.request(&path, &a.customer, Some(movement(&moved)), 409)
+        .await;
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM events WHERE category='command' AND valid_until>now()",
+    )
+    .fetch_one(&a.db)
+    .await
+    .unwrap();
+    assert_eq!(count, 0);
+    a.post(&path, &a.customer, movement(&destination)).await;
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn complaint_before_video_does_not_create_ratings(db: PgPool) {
+    let a = Api::new(db).await;
+    let mut request = a.input();
+    request["kind"] = json!("video");
+    let order = a.post("/orders", &a.customer, request).await;
+    let id = order["id"].as_str().unwrap();
+    a.action(id, &a.provider, "accept").await;
+    let case = a
+        .post(
+            &format!("/orders/{id}/report"),
+            &a.customer,
+            json!({"category":"unavailable","reason":"Нет связи до старта"}),
+        )
+        .await;
+    let path = format!("/orders/{id}/review");
+    let review = json!({"service":1,"picture":1,"connection":1,"note":""});
+    a.request(&path, &a.customer, Some(review.clone()), 409)
+        .await;
+    a.post(
+        &format!("/admin/cases/{}", case["id"].as_str().unwrap()),
+        &a.admin,
+        json!({"resolution":"Нет нарушения","paid":0,"upheld":false}),
+    )
+    .await;
+    a.request(&path, &a.provider, Some(review), 409).await;
+    // Historical records are retained, but do not affect the rating.
+    sqlx::query("INSERT INTO reviews(order_id,author,target,service,note,created_at) VALUES ($1,$2,$3,1,'',now()-interval '2 days')")
+        .bind(id.parse::<Uuid>().unwrap()).bind(a.me).bind(a.host).execute(&a.db).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT reviews FROM scores WHERE id=$1 AND as_provider")
+            .bind(a.host)
+            .fetch_one(&a.db)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn one_settlement_for_both_complaints(db: PgPool) {
+    let a = Api::new(db).await;
+    for reversed in [false, true] {
+        let id = a.create().await;
+        a.action(&id, &a.provider, "accept").await;
+        a.action(&id, &a.provider, "ready").await;
+        a.clock(&id, 900).await;
+        a.action(&id, &a.customer, "finish").await;
+        let path = format!("/orders/{id}/report");
+        let first = a
+            .post(
+                &path,
+                &a.customer,
+                json!({"category":"quality","reason":"Пропало изображение"}),
+            )
+            .await;
+        let other = a
+            .post(
+                &path,
+                &a.provider,
+                json!({"category":"other","reason":"Уточнить причины"}),
+            )
+            .await;
+        let (first, last) = if reversed {
+            (other, first)
+        } else {
+            (first, other)
+        };
+        let first_path = format!("/admin/cases/{}", first["id"].as_str().unwrap());
+        let last_path = format!("/admin/cases/{}", last["id"].as_str().unwrap());
+        let mut decision =
+            json!({"resolution":"Рассмотрено","upheld":false,"paid":0,"full_refund":true});
+        a.request(&first_path, &a.admin, Some(decision.clone()), 409)
+            .await;
+        a.post(
+            &first_path,
+            &a.admin,
+            json!({"resolution":"Рассмотрено","upheld":false}),
+        )
+        .await;
+        let dashboard = a.get("/admin", &a.admin).await;
+        assert_eq!(
+            dashboard["cases"][0]["related"][0]["resolution"],
+            "Рассмотрено"
+        );
+        assert_eq!(
+            a.get(&format!("/orders/{id}"), &a.customer).await["status"],
+            "disputed"
+        );
+        a.request(
+            &last_path,
+            &a.admin,
+            Some(json!({"resolution":"Рассмотрено","upheld":false})),
+            409,
+        )
+        .await;
+        decision["full_refund"] = json!(false);
+        a.request(&last_path, &a.admin, Some(decision.clone()), 400)
+            .await;
+        decision["paid"] = json!(GRAM + GRAM / 2);
+        a.post(&last_path, &a.admin, decision.clone()).await;
+        a.request(&last_path, &a.admin, Some(decision), 404).await;
+        let done = a.get(&format!("/orders/{id}"), &a.customer).await;
+        assert_eq!(done["status"], "settled");
+        assert_eq!(done["final_cost"], 1_500_000_000);
+        assert_eq!(done["fee"], 150_000_000);
+    }
+    assert_eq!(a.get("/me", &a.provider).await["earned"], 2_700_000_000_i64);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn overlapping_video_is_rejected_before_holding_funds(db: PgPool) {
+    let a = Api::new(db).await;
+    let mut booking = a.input();
+    booking["kind"] = json!("video");
+    let first = a.post("/orders", &a.customer, booking).await;
+    a.action(first["id"].as_str().unwrap(), &a.provider, "accept")
+        .await;
+    a.post("/provider",&a.admin,json!({"city":"tokyo","lat":35.65937,"lon":139.70073,"hourly":12*GRAM,"eta":1,"max_minutes":60,"from_hour":0,"to_hour":24,"device":"phone","movement":"walk","online":true})).await;
+    let other = a.get("/me", &a.admin).await;
+    for provider in [other["id"].clone(), Value::Null] {
+        let mut second = a.input();
+        second["provider"] = provider;
+        second["kind"] = json!("video");
+        a.request("/orders", &a.customer, Some(second), 409).await;
+    }
+    assert_eq!(a.get("/me", &a.customer).await["held"], 6 * GRAM);
+    let mut task = a.input();
+    task["provider"] = other["id"].clone();
+    let errand = a.post("/orders", &a.customer, task).await;
+    a.action(errand["id"].as_str().unwrap(), &a.admin, "accept")
+        .await;
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn promised_eta_and_shift_boundary(db: PgPool) {
+    let a = Api::new(db).await;
+    let mut input = a.input();
+    input["eta"] = json!(10);
+    a.request("/orders", &a.customer, Some(input), 409).await;
+    let id = a.create().await;
+    sqlx::query("UPDATE providers SET eta=10, hourly=$2 WHERE account_id=$1")
+        .bind(a.host)
+        .bind(20 * GRAM)
+        .execute(&a.db)
+        .await
+        .unwrap();
+    let accepted = a.action(&id, &a.provider, "accept").await;
+    assert_eq!(accepted["eta"], 1);
+    assert_eq!(accepted["rate"], 12 * GRAM);
+    let deadline = accepted["deadline"]
+        .as_str()
+        .unwrap()
+        .parse::<chrono::DateTime<chrono::Utc>>()
+        .unwrap();
+    assert!((50..=61).contains(&(deadline - chrono::Utc::now()).num_seconds()));
+
+    for (beginning, video, expected) in [
+        ("09:44:30", false, false),
+        ("09:35:00", false, true),
+        ("09:35:00", true, false),
+        ("09:34:00", true, true),
+    ] {
+        let ok: bool = sqlx::query_scalar(
+            "SELECT fits_booking('UTC',0,10,('2026-12-16 '||$1||'Z')::timestamptz,900,10,$2)",
+        )
+        .bind(beginning)
+        .bind(video)
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+        assert_eq!(ok, expected, "{beginning} with video={video}");
+    }
+
+    // A 22:00 to 01:00 shift is evaluated in the provider's time zone.
+    for (zone, utc, expected) in [
+        ("Asia/Tokyo", "14:50:00", true),
+        ("Asia/Tokyo", "15:34:00", true),
+        ("Asia/Tokyo", "15:34:01", false),
+        ("Europe/Paris", "14:50:00", false),
+        ("America/New_York", "04:50:00", true),
+    ] {
+        let ok: bool = sqlx::query_scalar(
+            "SELECT fits_booking($1,22,1,('2026-12-16 '||$2||'Z')::timestamptz,900,10,true)",
+        )
+        .bind(zone)
+        .bind(utc)
+        .fetch_one(&a.db)
+        .await
+        .unwrap();
+        assert_eq!(ok, expected, "{zone}, start at {utc} UTC");
+    }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn agent_status_and_personal_funding(db: PgPool) {
+    let a = Api::new(db).await;
+    for revoke in [false, true] {
+        let access=a.post("/access",&a.customer,json!({"name":"Guide","scopes":["read","order","commands","extend","finish"],"hours":1,"budget":6*GRAM})).await;
+        let token = access["token"].as_str().unwrap();
+        let order = a.rpc(token, "create_order", a.input()).await;
+        let id = order["id"].as_str().unwrap();
+        a.action(id, &a.provider, "accept").await;
+        a.action(id, &a.provider, "ready").await;
+        let path = format!("/orders/{id}/actions");
+        let info = json!({"order_id":id});
+        let current = a.rpc(token, "get_status", info.clone()).await;
+        let moved = a
+            .rpc(
+                token,
+                "send_instruction",
+                json!({"order_id":id,"text":"прямо","request_key":Uuid::new_v4(),
+            "issued_at":current["server_time"],"control_version":current["control_version"]}),
+            )
+            .await;
+        assert_eq!(moved["control_version"], 1);
+        a.post(
+            &format!("/orders/{id}/progress"),
+            &a.provider,
+            json!({"lat":35.667,"lon":139.69,"accuracy":10,"speed":1.0}),
+        )
+        .await;
+        sqlx::query("UPDATE orders SET progress=jsonb_set(progress,'{at}',to_jsonb((progress->>'at')::bigint-47)) WHERE id=$1")
+            .bind(id.parse::<Uuid>().unwrap()).execute(&a.db).await.unwrap();
+        let question =
+            json!({"order_id":id,"text":"Возникли трудности?","request_key":Uuid::new_v4()});
+        for (name, args) in [
+            ("get_location", info.clone()),
+            ("ask_question", question),
+            ("get_status", info.clone()),
+            ("get_events", info.clone()),
+            ("get_messages", info.clone()),
+        ] {
+            let state = a.rpc(token, name, args).await;
+            assert_eq!(state["progress"]["status"], "stale", "{name} {state}");
+            assert!(state["progress"]["age_seconds"].as_i64().unwrap() >= 47);
+        }
+        a.action(id, &a.provider, "unshare").await;
+        assert!(a.rpc(token, "get_location", info.clone()).await["progress"].is_null());
+        let grant: Uuid = sqlx::query_scalar("SELECT agent_id FROM orders WHERE id=$1")
+            .bind(id.parse::<Uuid>().unwrap())
+            .fetch_one(&a.db)
+            .await
+            .unwrap();
+        if revoke {
+            a.post(&format!("/access/{grant}/revoke"), &a.customer, json!({}))
+                .await;
+        } else {
+            let owner = a.action(id, &a.customer, "take_over").await;
+            assert_eq!(owner["delegated"], false);
+            assert_eq!(a.rpc(token, "get_status", info).await["status"], 404);
+            assert_eq!(
+                a.rpc(token, "list_orders", json!({})).await["orders"],
+                json!([])
+            );
+        }
+        let extended=a.post(&path,&a.customer,json!({"action":"extend","minutes":15,"amount":3*GRAM,"request_key":Uuid::new_v4(),"expected_duration":1800})).await;
+        assert_eq!(extended["amount"], 9 * GRAM);
+        a.clock(id, if revoke { 900 } else { 2100 }).await;
+        let bill = a.action(id, &a.customer, "finish").await;
+        let used: i64 = sqlx::query_scalar("SELECT used FROM grants WHERE id=$1")
+            .bind(grant)
+            .fetch_one(&a.db)
+            .await
+            .unwrap();
+        assert_eq!(used, bill["final_cost"].as_i64().unwrap().min(6 * GRAM));
+        let case = a
+            .post(
+                &format!("/orders/{id}/report"),
+                &a.customer,
+                json!({"category":"payment","reason":"Проверить возврат"}),
+            )
+            .await;
+        a.post(
+            &format!("/admin/cases/{}", case["id"].as_str().unwrap()),
+            &a.admin,
+            json!({"resolution":"Услуга оказана частично","upheld":false,"paid":2*GRAM}),
+        )
+        .await;
+        let used: i64 = sqlx::query_scalar("SELECT used FROM grants WHERE id=$1")
+            .bind(grant)
+            .fetch_one(&a.db)
+            .await
+            .unwrap();
+        assert_eq!(used, 2 * GRAM);
+    }
+    assert_eq!(a.get("/me", &a.customer).await["balance"], 96 * GRAM);
 }
 
 #[sqlx::test(migrations = "./migrations")]

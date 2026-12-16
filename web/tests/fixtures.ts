@@ -6,14 +6,14 @@ export function button(page: Page, name: string | RegExp): Locator {
 }
 
 export async function login(page: Page, role = "Заказчик"): Promise<void> {
-  await page.goto("/");
+  await page.goto("/app/");
   await button(page, "Войти").click();
   await button(page, role).click();
   await expect(button(page, "Открыть профиль")).toBeVisible();
 }
 
 export async function signUp(page: Page, name: string): Promise<void> {
-  await page.goto("/");
+  await page.goto("/app/");
   await button(page, "Войти").click();
   await button(page, "Создать аккаунт").click();
   await page.getByLabel("Псевдоним").fill(name);

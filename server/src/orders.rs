@@ -14,6 +14,7 @@ pub(crate) fn routes() -> Router<App> {
 #[derive(Clone, FromRow, Debug)]
 pub(crate) struct Order {
     pub id: Uuid,
+    pub city: String,
     pub customer: Uuid,
     pub provider: Option<Uuid>,
     pub status: String,
@@ -26,10 +27,15 @@ pub(crate) struct Order {
     pub deadline: DateTime<Utc>,
     pub elapsed: i32,
     pub timer_start: Option<DateTime<Utc>>,
+    pub started_at: Option<DateTime<Utc>>,
     pub ready_at: Option<DateTime<Utc>>,
+    pub paused_by: Option<Uuid>,
+    pub control_version: i64,
     pub demo: bool,
     pub location_version: i64,
     pub agent_id: Option<Uuid>,
+    pub taken_over: bool,
+    pub personal_extra: i64,
     pub customer_seen: Option<DateTime<Utc>>,
     pub provider_seen: Option<DateTime<Utc>>,
 }
@@ -38,7 +44,7 @@ impl Order {
         if self.customer != user.id && Some(user.id) != self.provider {
             return Err(denied());
         }
-        if user.agent.is_some() && self.agent_id != user.agent {
+        if user.agent.is_some() && (self.agent_id != user.agent || self.taken_over) {
             return Err(denied());
         }
         Ok(())
@@ -53,6 +59,16 @@ impl Order {
                 .timer_start
                 .map_or(0, |t| (now - t).num_seconds().max(0) as i32))
         .min(self.duration)
+    }
+    // The original agent reservation covers the first minutes. A personal
+    // top-up only consumes the owner's wallet, never the agent's allowance.
+    async fn refund_allowance(&self, tx: &mut Tx<'_>, before: i64, after: i64) -> Api<()> {
+        let funded = self.amount - self.personal_extra;
+        let refund = before.min(funded) - after.min(funded);
+        if refund > 0 {
+            rights::charge(tx, self.agent_id, -refund).await?;
+        }
+        Ok(())
     }
     // Bill no later than the last confirmed contact if a participant disappeared.
     // A delegated errand can continue while its customer is offline.
@@ -108,6 +124,7 @@ pub(crate) async fn event(
 pub(crate) struct Create {
     pub request_key: Uuid,
     pub provider: Option<Uuid>,
+    pub eta: Option<i32>,
     pub city: String,
     pub label: String,
     pub lat: f64,
@@ -162,12 +179,13 @@ pub(crate) async fn create(app: &App, user: &User, input: Create) -> Api<Value> 
     let mut tx = app.db.begin().await?;
     let mut amount = input.budget;
     let mut hourly = None;
+    let mut quoted_eta = None;
     let mut demo = false;
     if let Some(provider) = input.provider {
-        let (price,robot,max_minutes):(i64,bool,i32)=sqlx::query_as(r#"SELECT hourly,robot,max_minutes FROM available
+        let (price,robot,max_minutes,eta):(i64,bool,i32,i32)=sqlx::query_as(r#"SELECT hourly,robot,max_minutes,eta FROM available
      WHERE account_id=$1 AND ST_DWithin(position,ST_SetSRID(ST_MakePoint($2,$3),4326)::geography,30500)
-     AND fits_shift(timezone,from_hour,to_hour,$4,$5) AND free_period(account_id,$4,$5,eta)"#)
-       .bind(provider).bind(input.lon).bind(input.lat).bind(when).bind(duration).fetch_optional(&mut *tx).await?
+     AND fits_booking(timezone,from_hour,to_hour,$4,$5,eta,$6) AND free_period(account_id,$4,$5,eta)"#)
+       .bind(provider).bind(input.lon).bind(input.lat).bind(when).bind(duration).bind(input.kind == "video").fetch_optional(&mut *tx).await?
        .ok_or_else(||conflict("Исполнитель сейчас недоступен"))?;
         if max_minutes < input.minutes {
             return Err(bad("Исполнитель доступен на меньшее время"));
@@ -176,8 +194,27 @@ pub(crate) async fn create(app: &App, user: &User, input: Create) -> Api<Value> 
         if amount != input.budget {
             return Err(conflict("Цена изменилась. Проверьте стоимость"));
         }
+        if input.eta.is_some_and(|expected| expected != eta) {
+            return Err(conflict("Изменилось время подключения. Проверьте условия"));
+        }
+        quoted_eta = Some(eta);
         hourly = Some(price);
         demo = robot;
+    }
+    if input.kind == "video" {
+        // Open requests can still match someone with a one-minute ETA.
+        let free: bool = sqlx::query_scalar("SELECT free_period($1,$2,$3,$4)")
+            .bind(user.id)
+            .bind(when)
+            .bind(duration)
+            .bind(quoted_eta.unwrap_or(1))
+            .fetch_one(&mut *tx)
+            .await?;
+        if !free {
+            return Err(conflict(
+                "На это время уже есть заказ. Выберите другое время",
+            ));
+        }
     }
     let status = if input.provider.is_some() {
         "pending"
@@ -191,12 +228,12 @@ pub(crate) async fn create(app: &App, user: &User, input: Create) -> Api<Value> 
             Duration::minutes(30)
         };
     let id:Option<Uuid>=sqlx::query_scalar(r#"INSERT INTO orders
- (customer,provider,request_key,city,label,target,task,kind,status,duration,amount,original_amount,rate,scheduled_at,deadline,demo,agent_id,task_local,task_code)
- VALUES($1,$2,$3,$4,$5,ST_SetSRID(ST_MakePoint($6,$7),4326)::geography,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18,$19)
+ (customer,provider,request_key,city,label,target,task,kind,status,duration,amount,original_amount,rate,scheduled_at,deadline,demo,agent_id,task_local,task_code,quoted_eta)
+ VALUES($1,$2,$3,$4,$5,ST_SetSRID(ST_MakePoint($6,$7),4326)::geography,$8,$9,$10,$11,$12,$12,$13,$14,$15,$16,$17,$18,$19,$20)
  ON CONFLICT(customer,request_key) DO NOTHING RETURNING id"#)
    .bind(user.id).bind(input.provider).bind(input.request_key).bind(city).bind(label).bind(input.lon).bind(input.lat)
    .bind(normalized.body).bind(input.kind).bind(status).bind(duration).bind(amount).bind(hourly).bind(when).bind(deadline).bind(demo).bind(user.agent)
-   .bind(normalized.translations).bind(normalized.code)
+   .bind(normalized.translations).bind(normalized.code).bind(quoted_eta)
    .fetch_optional(&mut *tx).await?;
     let Some(id) = id else {
         let id = sqlx::query_scalar("SELECT id FROM orders WHERE customer=$1 AND request_key=$2")
@@ -253,19 +290,26 @@ const CARD: &str = r#"SELECT jsonb_build_object(
  'my_review',EXISTS(SELECT 1 FROM reviews r WHERE r.order_id=o.id AND r.author=$1),
  'my_case',(SELECT jsonb_build_object('id',r.id,'outcome',r.outcome,'resolution',r.resolution) FROM cases r WHERE r.order_id=o.id AND r.author=$1),
  'location_version',CASE WHEN o.provider=$1 THEN o.location_version END,
- 'progress',CASE WHEN o.status IN ('live','accepted') THEN o.progress-'anchor'-'nearest'-'last_move' END,'server_time',now()
+ 'progress',CASE WHEN o.status IN ('live','accepted') THEN
+    (o.progress-'anchor'-'nearest'-'last_move') ||
+    jsonb_build_object('age_seconds',greatest(0,floor(extract(epoch FROM now()))::bigint-(o.progress->>'at')::bigint)) ||
+    CASE WHEN extract(epoch FROM now())-(o.progress->>'at')::bigint>45
+    THEN '{"status":"stale"}'::jsonb ELSE '{}'::jsonb END END,'server_time',now(),
+ 'control_version',o.control_version,'paused_by',o.paused_by,'eta',o.quoted_eta,'demo_scene',o.demo_scene,
+ 'delegated',o.customer=$1 AND o.agent_id IS NOT NULL AND NOT o.taken_over
  ) FROM orders o JOIN cities location ON o.city=location.slug JOIN accounts a ON o.customer=a.id LEFT JOIN accounts b ON b.id=o.provider
  LEFT JOIN providers p ON p.account_id=b.id
  LEFT JOIN scores cs ON cs.id=a.id AND NOT cs.as_provider AND o.customer<>$1 "#;
 
 pub(crate) async fn list(app: &App, user: &User) -> Api<Value> {
-    let rows:Vec<Value>=sqlx::query_scalar(&format!("{CARD} WHERE (o.customer=$1 OR o.provider=$1) AND ($2::uuid IS NULL OR o.agent_id=$2)
+    let rows:Vec<Value>=sqlx::query_scalar(&format!("{CARD} WHERE (o.customer=$1 OR o.provider=$1) AND ($2::uuid IS NULL OR (o.agent_id=$2 AND NOT o.taken_over))
    ORDER BY (o.status IN ('accepted','live','paused','pending','open')) DESC,o.created_at DESC LIMIT 100"))
    .bind(user.id).bind(user.agent).fetch_all(&app.db).await?;
     let offers: Vec<Value> = if user.agent.is_none() {
         sqlx::query_scalar(&format!("{CARD} JOIN available r ON r.account_id=$1 WHERE o.status='open' AND o.customer<>$1 AND o.deadline>now()
       AND ST_DWithin(o.target,r.position,30000) AND r.max_minutes*60>=o.duration AND ceil(r.hourly*o.duration/3600.0)<=o.amount
-      AND fits_shift(r.timezone,r.from_hour,r.to_hour,greatest(now(),o.scheduled_at),o.duration)
+      AND fits_booking(r.timezone,r.from_hour,r.to_hour,greatest(now(),o.scheduled_at),o.duration,r.eta,o.kind='video')
+      AND (o.kind<>'video' OR free_period(o.customer,greatest(now(),o.scheduled_at),o.duration,r.eta))
       AND free_period(r.account_id,greatest(now(),o.scheduled_at),o.duration,r.eta) ORDER BY o.created_at DESC LIMIT 40"))
       .bind(user.id).fetch_all(&app.db).await?
     } else {
@@ -278,12 +322,19 @@ async fn list_http(State(app): State<App>, user: User) -> Api {
 }
 
 pub(crate) async fn detail(app: &App, user: &User, id: Uuid) -> Api<Value> {
-    let mut order:Value=sqlx::query_scalar(&format!("{CARD} WHERE o.id=$2 AND (o.provider=$1 OR o.customer=$1) AND ($3::uuid IS NULL OR o.agent_id=$3)"))
+    let mut order:Value=sqlx::query_scalar(&format!("{CARD} WHERE o.id=$2 AND (o.provider=$1 OR o.customer=$1) AND ($3::uuid IS NULL OR (o.agent_id=$3 AND NOT o.taken_over))"))
     .bind(user.id).bind(id).bind(user.agent).fetch_optional(&app.db).await?.ok_or_else(missing)?;
     let events:Vec<Value>=sqlx::query_scalar(r#"SELECT to_jsonb(e)-'order_id'-'body_local'||jsonb_build_object('body',CASE WHEN actor=$2 OR body_local='' THEN body ELSE body_local END)
  FROM (SELECT * FROM events WHERE order_id=$1 ORDER BY seq DESC LIMIT 100) e ORDER BY seq"#)
    .bind(id).bind(user.id).fetch_all(&app.db).await?;
     order["events"] = json!(events);
+    if order["status"] == "live" && order["my_role"] == "customer" {
+        let minutes: Vec<i32> = sqlx::query_scalar("SELECT extension_minutes($1)")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await?;
+        order["extension_minutes"] = json!(minutes);
+    }
     Ok(order)
 }
 async fn detail_http(State(app): State<App>, user: User, Path(id): Path<Uuid>) -> Api {
@@ -293,6 +344,9 @@ async fn detail_http(State(app): State<App>, user: User, Path(id): Path<Uuid>) -
 #[derive(Deserialize, Clone)]
 pub(crate) struct Action {
     pub request_key: Uuid,
+    pub control_version: Option<i64>,
+    pub issued_at: Option<DateTime<Utc>>,
+    pub expected_duration: Option<i32>,
     pub action: String,
     pub text: Option<String>,
     pub code: Option<String>,
@@ -334,8 +388,8 @@ async fn accept(tx: &mut Tx<'_>, order: &Order, actor: Uuid) -> Api<()> {
         return Err(denied());
     }
     let (rate,eta,max):(i64,i32,i32)=sqlx::query_as(
-    "SELECT hourly,eta,max_minutes FROM available p JOIN orders o ON o.id=$2 WHERE p.account_id=$1 AND ST_DWithin(p.position,o.target,30500)
-      AND fits_shift(p.timezone,p.from_hour,p.to_hour,greatest(now(),o.scheduled_at),o.duration)")
+    "SELECT hourly,coalesce(o.quoted_eta,p.eta),max_minutes FROM available p JOIN orders o ON o.id=$2 WHERE p.account_id=$1 AND ST_DWithin(p.position,o.target,30500)
+      AND fits_booking(p.timezone,p.from_hour,p.to_hour,greatest(now(),o.scheduled_at),o.duration,coalesce(o.quoted_eta,p.eta),o.kind='video')")
     .bind(actor).bind(order.id).fetch_optional(&mut **tx).await?.ok_or_else(||conflict("Проверьте статус на линии и расписание"))?;
     let price = order.rate.unwrap_or(rate);
     let final_amount = quote(price, order.duration);
@@ -357,22 +411,22 @@ async fn accept(tx: &mut Tx<'_>, order: &Order, actor: Uuid) -> Api<()> {
         rights::charge(tx, order.agent_id, -difference).await?;
     }
     let deadline = order.scheduled_at.max(Utc::now()) + Duration::minutes(eta as i64);
-    sqlx::query("UPDATE orders SET status='accepted',provider=$1,accepted_at=now(),deadline=$2,amount=$3,rate=$4 WHERE id=$5")
-   .bind(actor).bind(deadline).bind(final_amount).bind(price).bind(order.id).execute(&mut **tx).await?;
+    sqlx::query("UPDATE orders SET status='accepted',provider=$1,accepted_at=now(),deadline=$2,amount=$3,rate=$4,quoted_eta=$6 WHERE id=$5")
+   .bind(actor).bind(deadline).bind(final_amount).bind(price).bind(order.id).bind(eta).execute(&mut **tx).await?;
     event(tx, order.id, Some(actor), "accepted", "").await
 }
 async fn start(tx: &mut Tx<'_>, order: &Order, actor: Option<Uuid>) -> Api<()> {
     if order.scheduled_at > Utc::now() {
         return Err(conflict("Время начала ещё не наступило"));
     }
-    sqlx::query("UPDATE orders SET status='live',started_at=coalesce(started_at,now()),timer_start=now(),deadline=now()+make_interval(secs=>duration-elapsed),customer_seen=now(),provider_seen=now(),ready_at=now() WHERE id=$1").bind(order.id).execute(&mut **tx).await?;
+    sqlx::query("UPDATE orders SET status='live',paused_by=NULL,started_at=coalesce(started_at,now()),timer_start=now(),deadline=now()+make_interval(secs=>duration-elapsed),customer_seen=now(),provider_seen=now(),ready_at=now() WHERE id=$1").bind(order.id).execute(&mut **tx).await?;
     event(tx, order.id, actor, "live", "").await
 }
 
 async fn pause(tx: &mut Tx<'_>, order: &Order, actor: Option<Uuid>, at: DateTime<Utc>) -> Api<()> {
     let elapsed = order.seconds(order.observed_until(at));
-    sqlx::query("UPDATE orders SET status='paused',elapsed=$1,deadline=now()+interval '2 minutes',timer_start=NULL,ready_at=NULL,progress=NULL,location_version=location_version+1 WHERE id=$2")
-    .bind(elapsed).bind(order.id).execute(&mut **tx).await?;
+    sqlx::query("UPDATE orders SET status='paused',elapsed=$1,deadline=now()+interval '2 minutes',timer_start=NULL,ready_at=NULL,progress=NULL,location_version=location_version+1,paused_by=$3,control_version=control_version+1 WHERE id=$2")
+    .bind(elapsed).bind(order.id).bind(actor).execute(&mut **tx).await?;
     event(tx, order.id, actor, "paused", "").await
 }
 
@@ -399,7 +453,7 @@ pub(crate) async fn finish(
             &format!("unused:{}", order.id),
         )
         .await?;
-        rights::charge(tx, order.agent_id, -bill.refund).await?;
+        order.refund_allowance(tx, order.amount, bill.paid).await?;
     }
     event(tx, order.id, actor, status, reason).await
 }
@@ -429,7 +483,7 @@ pub(crate) async fn release(
     )
     .await?;
     if refund > 0 {
-        rights::charge(tx, order.agent_id, -refund).await?;
+        order.refund_allowance(tx, order.final_cost, pay).await?;
     }
     finance::entry(
         tx,
@@ -533,7 +587,15 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
                 && matches!(status, "accepted" | "paused")
                 && o.scheduled_at <= Utc::now() =>
         {
-            if o.kind == "errand" {
+            if o.kind == "errand" && status == "paused" && o.paused_by == Some(o.customer) {
+                if o.ready_at.is_none() {
+                    sqlx::query("UPDATE orders SET ready_at=now(),provider_seen=now() WHERE id=$1")
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                    event(&mut tx, id, actor, "ready", "").await?;
+                }
+            } else if o.kind == "errand" {
                 start(&mut tx, &o, actor).await?;
             } else {
                 if o.ready_at.is_some() {
@@ -548,6 +610,23 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
         }
         "start"
             if customer
+                && status == "paused"
+                && o.kind == "errand"
+                && o.paused_by == Some(o.customer)
+                && user.agent.is_none() =>
+        {
+            if !o.demo
+                && o.ready_at.is_none()
+                && !o
+                    .provider_seen
+                    .is_some_and(|seen| seen > Utc::now() - Duration::seconds(90))
+            {
+                return Err(conflict("Дождитесь готовности исполнителя"));
+            }
+            start(&mut tx, &o, actor).await?;
+        }
+        "start"
+            if customer
                 && matches!(status, "accepted" | "paused")
                 && o.kind == "video"
                 && (o.ready_at.is_some() || o.demo) =>
@@ -558,6 +637,22 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
             start(&mut tx, &o, actor).await?;
         }
         "pause" if status == "live" => pause(&mut tx, &o, actor, Utc::now()).await?,
+        "take_over"
+            if customer
+                && user.agent.is_none()
+                && o.agent_id.is_some()
+                && !o.taken_over
+                && matches!(status, "open" | "pending" | "accepted" | "live" | "paused") =>
+        {
+            sqlx::query(
+                "UPDATE orders SET taken_over=true,control_version=control_version+1 WHERE id=$1",
+            )
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+            expire_directions(&mut tx, id).await?;
+            event(&mut tx, id, actor, "taken_over", "").await?;
+        }
         "unshare" if provider && matches!(status, "accepted" | "live" | "paused") => {
             sqlx::query(
                 "UPDATE orders SET progress=NULL,location_version=location_version+1 WHERE id=$1",
@@ -589,17 +684,22 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
             if ![15, 30, 60].contains(&mins) {
                 return Err(bad("Проверьте длительность"));
             }
-            let max:i32=sqlx::query_scalar("SELECT max_minutes FROM providers WHERE account_id=$1 AND fits_shift(timezone,from_hour,to_hour,now(),$2)")
-          .bind(o.provider).bind(o.duration-o.seconds(Utc::now())+mins*60).fetch_optional(&mut *tx).await?
-          .ok_or_else(||conflict("Продление выходит за рабочее время исполнителя"))?;
-            if o.duration + mins * 60 > max * 60 {
-                return Err(bad("Исчерпан лимит времени исполнителя"));
+            if input.expected_duration != Some(o.duration) {
+                return Err(conflict("Длительность изменилась. Проверьте заказ"));
+            }
+            let allowed: bool = sqlx::query_scalar("SELECT $2 = ANY(extension_minutes($1))")
+                .bind(id)
+                .bind(mins)
+                .fetch_one(&mut *tx)
+                .await?;
+            if !allowed {
+                return Err(conflict("Это время уже недоступно для продления"));
             }
             let extra = quote(o.rate.unwrap(), o.duration + mins * 60) - o.amount;
             if input.amount != Some(extra) {
                 return Err(conflict("Подтвердите стоимость продления"));
             }
-            rights::charge(&mut tx, o.agent_id, extra).await?;
+            rights::charge(&mut tx, user.agent, extra).await?;
             finance::entry(
                 &mut tx,
                 Some(user.id),
@@ -610,20 +710,26 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
                 &format!("extend:{id}:{}", input.request_key),
             )
             .await?;
-            sqlx::query("UPDATE orders SET amount=amount+$1,original_amount=original_amount+$1,duration=duration+$2*60,deadline=deadline+make_interval(mins=>$2) WHERE id=$3")
-        .bind(extra).bind(mins).bind(id).execute(&mut *tx).await?;
+            let personal = if user.agent.is_none() && o.agent_id.is_some() {
+                extra
+            } else {
+                0
+            };
+            sqlx::query("UPDATE orders SET amount=amount+$1,original_amount=original_amount+$1,duration=duration+$2*60,deadline=deadline+make_interval(mins=>$2),personal_extra=personal_extra+$4 WHERE id=$3")
+        .bind(extra).bind(mins).bind(id).bind(personal).execute(&mut *tx).await?;
             event(&mut tx, id, actor, "extend", &mins.to_string()).await?;
         }
         "destination" if customer && matches!(status, "accepted" | "live") => {
             let lat = input.lat.ok_or_else(|| bad("Укажите точку"))?;
             let lon = input.lon.ok_or_else(|| bad("Укажите точку"))?;
             people::coordinates(lat, lon)?;
-            let ok=sqlx::query("UPDATE orders SET target=ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,progress=NULL
+            let ok=sqlx::query("UPDATE orders SET target=ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,progress=NULL,control_version=control_version+1
         WHERE id=$3 AND ST_DWithin(target,ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,3000)")
         .bind(lon).bind(lat).bind(id).execute(&mut *tx).await?;
             if ok.rows_affected() == 0 {
                 return Err(bad("Выберите точку в пределах 3 км"));
             }
+            expire_directions(&mut tx, id).await?;
             event(&mut tx, id, actor, "destination", "").await?;
         }
         "command" | "reply" | "issue" if matches!(status, "accepted" | "live" | "paused") => {
@@ -631,6 +737,7 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
             if msg.direction && status != "live" {
                 return Err(conflict("Дождитесь начала сеанса"));
             }
+            let valid_until = direction_deadline(&input, &msg, o.control_version, Utc::now())?;
             // A cloud response must never override a newer stop, refusal or pause.
             if msg.code != "STOP"
                 && let Some(previous) = last_event
@@ -648,12 +755,34 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
                     msg.code.as_str(),
                     "UNSAFE" | "NO_FILM" | "BLOCKED" | "UNAVAILABLE"
                 );
-            if supersedes {
-                sqlx::query("UPDATE events SET valid_until=now() WHERE order_id=$1 AND valid_until>now() AND category='command'").bind(id).execute(&mut *tx).await?;
-            }
-            let (seq,created,valid):(i64,DateTime<Utc>,Option<DateTime<Utc>>)=sqlx::query_as("INSERT INTO events(order_id,actor,category,code,body,body_local,valid_until)
-         VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $7 THEN now()+interval '5 seconds' END) RETURNING seq,created_at,valid_until")
-         .bind(id).bind(actor).bind(name).bind(&msg.code).bind(&msg.source).bind(&msg.translated).bind(msg.direction).fetch_one(&mut *tx).await?;
+            let version = if supersedes {
+                expire_directions(&mut tx, id).await?;
+                sqlx::query_scalar::<_, i64>(
+                    "UPDATE orders SET control_version=control_version+1,
+                    demo_scene=CASE WHEN demo AND $2 THEN (demo_scene+1)%3 ELSE demo_scene END
+                    WHERE id=$1 RETURNING control_version",
+                )
+                .bind(id)
+                .bind(msg.direction && msg.code != "STOP")
+                .fetch_one(&mut *tx)
+                .await?
+            } else {
+                o.control_version
+            };
+            let (seq, created, valid): (i64, DateTime<Utc>, Option<DateTime<Utc>>) =
+                sqlx::query_as(
+                    "INSERT INTO events(order_id,actor,category,code,body,body_local,valid_until)
+         VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING seq,created_at,valid_until",
+                )
+                .bind(id)
+                .bind(actor)
+                .bind(name)
+                .bind(&msg.code)
+                .bind(&msg.source)
+                .bind(&msg.translated)
+                .bind(valid_until)
+                .fetch_one(&mut *tx)
+                .await?;
             // Only committed messages may be pushed. Each side gets a different body.
             if !o.demo {
                 let other = if customer {
@@ -664,7 +793,7 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
                 tx.commit().await?;
                 for (recipient, body) in [(other, msg.translated), (user.id, msg.source)] {
                     app.notify(vec![recipient],json!({
-                    "type":"message","id":id,"status":status,"supersedes":supersedes,
+                    "type":"message","id":id,"status":status,"supersedes":supersedes,"control_version":version,
                     "event":{"seq":seq,"actor":actor,"category":name,"code":msg.code,"body":body,
                         "created_at":created,"valid_until":valid}
                 }));
@@ -678,10 +807,13 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
                     "ASK_OPEN" => "OPEN",
                     "ASK_ETA" => "ON_WAY",
                     "CHECK_STORE" => "IN_STOCK",
+                    "ASK_PRICE" => "PRICE",
                     _ => "DONE",
                 };
+                let body =
+                    commands::phrase(reply, &user.lang).replace("{value}", demo_price(&o.city));
                 sqlx::query("INSERT INTO events(order_id,actor,category,code,body,details) VALUES($1,$2,'reply',$3,$4,$5)")
-             .bind(id).bind(o.provider).bind(reply).bind(commands::phrase(reply,&user.lang)).bind(json!({"reply_to":seq,"demo":true})).execute(&mut *tx).await?;
+             .bind(id).bind(o.provider).bind(reply).bind(body).bind(json!({"reply_to":seq,"demo":true})).execute(&mut *tx).await?;
             }
         }
         _ => return Err(conflict("Действие недоступно на этом этапе заказа")),
@@ -702,6 +834,51 @@ pub(crate) async fn act(app: &App, user: &User, id: Uuid, input: Action) -> Api<
         }
     }
     detail(app, user, id).await
+}
+
+// Example amounts for the eight demo walks, never used for billing.
+fn demo_price(city: &str) -> &'static str {
+    match city {
+        "tokyo" => "250 JPY",
+        "paris" | "rome" => "3 EUR",
+        "istanbul" => "80 TRY",
+        "london" => "3 GBP",
+        "bangkok" => "50 THB",
+        "dubai" => "10 AED",
+        _ => "3 USD",
+    }
+}
+
+// The client samples the order version and server-aligned clock when the user
+// gives the instruction. A delayed request cannot acquire a fresh five seconds.
+fn direction_deadline(
+    input: &Action,
+    msg: &commands::Prepared,
+    version: i64,
+    now: DateTime<Utc>,
+) -> Api<Option<DateTime<Utc>>> {
+    if !msg.direction {
+        return Ok(None);
+    }
+    if msg.code == "STOP" {
+        return Ok(Some(now + Duration::seconds(5)));
+    }
+    let issued = input
+        .issued_at
+        .ok_or_else(|| conflict("Обновите заказ перед командой"))?;
+    if input.control_version != Some(version)
+        || issued <= now - Duration::seconds(5)
+        || issued > now + Duration::seconds(1)
+    {
+        return Err(conflict("Команда устарела. Проверьте обстановку"));
+    }
+    Ok(Some(issued.min(now) + Duration::seconds(5)))
+}
+
+async fn expire_directions(tx: &mut Tx<'_>, id: Uuid) -> Api<()> {
+    sqlx::query("UPDATE events SET valid_until=now() WHERE order_id=$1 AND valid_until>now() AND category='command'")
+        .bind(id).execute(&mut **tx).await?;
+    Ok(())
 }
 
 async fn beat(State(app): State<App>, user: User, Path(id): Path<Uuid>) -> Api {

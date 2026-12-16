@@ -9,6 +9,7 @@ import {
   Coins,
   Glasses,
   Hourglass,
+  Info,
   KeyRound,
   Languages,
   LogOut,
@@ -44,7 +45,7 @@ import {
 import { Item, Modal, Segments, Warning, useForm } from "./ui";
 import { cameras, protect, type Feed } from "./media";
 
-type Props = { me: Me; cities: City[]; nav: Nav; refresh: () => Promise<void> };
+type Props = { me: Me; cities: City[]; nav: Nav; refresh: () => Promise<void>; startAsProvider?: boolean };
 const grades: Record<number, string> = {
   0: "Standard",
   10: "HD",
@@ -314,8 +315,10 @@ function WorkArea({
   );
 }
 
-export function ProfilePage({ me, cities, nav, refresh }: Props): ReactElement {
-  const [provider, role] = useState(!!me.provider?.online || sessionStorage.getItem("role") === "provider");
+export function ProfilePage({ me, cities, nav, refresh, startAsProvider }: Props): ReactElement {
+  const [provider, role] = useState(
+    () => startAsProvider || !!me.provider?.online || sessionStorage.getItem("role") === "provider",
+  );
   const [settings, setSettings] = useState(false);
   const [rating, showRating] = useState(false);
   const [edit, setEdit] = useState(false);
@@ -481,6 +484,7 @@ export function ProfilePage({ me, cities, nav, refresh }: Props): ReactElement {
             select={() => setSettings(true)}
           />
           <Item icon={<KeyRound />} title="Доступ ИИ-агентов" select={() => nav("agents")} />
+          <Item icon={<Info />} title="О проекте Munosapien" select={() => location.assign("/")} />
           {me.admin && <Item icon={<ShieldCheck />} title="Модерация" select={() => nav("admin")} />}
           <Item
             icon={<LogOut />}
@@ -489,7 +493,7 @@ export function ProfilePage({ me, cities, nav, refresh }: Props): ReactElement {
               void form.run(async () => {
                 await post("/auth/logout");
                 sessionStorage.clear();
-                location.replace("/");
+                location.replace("/app/");
               })
             }
           />

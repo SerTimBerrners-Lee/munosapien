@@ -11,6 +11,8 @@
 
 ## Камера и интерфейс
 
+Панорамы Токио, Стамбула и Парижа, портрет исполнительницы и иллюстрация витрины в `web/public/landing/` созданы с помощью OpenAI ImageGen и сохранены в формате WebP. Интерактивная прогулка использует заранее подготовленные изображения и фразы из `shared/commands.json`. Цена в ответе исполнителя приведена для примера.
+
 Веб-версия использует [MediaPipe Face Detector](https://ai.google.dev/edge/mediapipe/solutions/vision/face_detector), модель [BlazeFace Short Range, float16, версия 1](https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite). Контрольная сумма SHA-256 файла `web/public/models/face.tflite` равна `b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f`. Библиотеки обработки берутся из пакета `@mediapipe/tasks-vision` при сборке.
 
 В Android применяется [ML Kit Face Detection](https://developers.google.com/ml-kit/vision/face-detection/android), в iOS [Vision](https://developer.apple.com/documentation/vision/vndetectfacerectanglesrequest). Для передачи используется [LiveKit](https://docs.livekit.io/). Веб-шрифт [Inter](https://rsms.me/inter/) включается через Fontsource. Иконки интерфейса взяты из [Lucide](https://lucide.dev/license). Логотип Munosapien и обозначения исполнителей в проекте самостоятельные.

@@ -244,7 +244,7 @@ fun FindScreen(model: AppModel) {
                             }
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    p.name,
+                                    p.name + if (p.demo) " · Демо" else "",
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -308,7 +308,8 @@ fun Checkout(model: AppModel) {
     val person = model.selected
     val me = model.me ?: return
     var video by remember { mutableStateOf(true) }
-    var task by remember { mutableStateOf(tasks.first()) }
+    var draft by remember { mutableStateOf<String?>(null) }
+    val task = draft ?: if (video) tasks.first() else tasks[1]
     var amount by remember { mutableStateOf("10") }
     var start by remember { mutableStateOf<ZonedDateTime?>(null) }
     val budget = person?.let { quote(it.rate, model.length * 60) } ?: amount.nanos()
@@ -321,15 +322,14 @@ fun Checkout(model: AppModel) {
         }
         Setting(target.title, minutesText(model.length))
         Segments(listOf(true, false), video, { if (it) "С эфиром" else "Поручение" }) {
-            task = if (it) tasks.first() else tasks[1]
             video = it
         }
-        Input("Задача", task, multi = true) { task = it }
+        Input("Задача", task, multi = true) { draft = it }
         Row(
             Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            tasks.forEach { t -> SuggestionChip(onClick = { task = t }, label = { Text(t) }) }
+            tasks.forEach { t -> SuggestionChip(onClick = { draft = t }, label = { Text(t) }) }
         }
         Setting("Начало", start?.let { localTime(it.toEpochSecond()) } ?: "Сейчас") {
             val date = start ?: ZonedDateTime.now().plusMinutes(10)

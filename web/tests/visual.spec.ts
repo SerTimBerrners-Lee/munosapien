@@ -17,7 +17,7 @@ test("города, выбор на карте и адаптивный спис�
   page.on("console", (msg) => {
     if (msg.type() === "error") console.log(msg.text().slice(0, 240));
   });
-  await page.goto("/");
+  await page.goto("/app/");
   await expect(page.getByRole("heading", { name: "Сейчас популярно" })).toBeVisible();
   await page.locator(".map-view .person").first().waitFor({ timeout: 20000 });
   await page.locator('.map-view[aria-busy="false"]').first().waitFor({ timeout: 20000 });

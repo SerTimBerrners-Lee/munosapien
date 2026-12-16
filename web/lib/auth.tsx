@@ -144,7 +144,7 @@ export function Consent({ query }: { query: string }): ReactElement {
   }
 
   return (
-    <Modal title="Доступ агента" close={() => location.replace("/")}>
+    <Modal title="Доступ агента" close={() => location.replace("/app/")}>
       {access && (
         <div className="stack">
           <h3>

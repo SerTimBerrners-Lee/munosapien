@@ -170,7 +170,7 @@ struct PersonRow: View {
             Image(systemName: icon).font(.system(size: 26, weight: .semibold))
                 .frame(width: 53, height: 58).background(Color.soft, in: RoundedRectangle(cornerRadius: 11))
             VStack(alignment: .leading, spacing: 4) {
-                Text(person.alias).font(.headline).lineLimit(1)
+                Text(person.alias + (person.demo ? " · Демо" : "")).font(.headline).lineLimit(1)
                 if person.reviews > 0 { Text(String(format: "★ %.2f", person.rating)).small() }
                 Text("\(cameras[person.device] ?? "") · \(person.eta) мин").font(.caption).foregroundStyle(Color.muted)
                 Text("\(movements[person.movement] ?? "") · до \(minutesText(person.maxMinutes))").font(.caption)
@@ -276,7 +276,8 @@ struct CheckoutView: View {
     @EnvironmentObject var model: Store
     @State private var amount = "10"
     @State private var video = true
-    @State private var task = tasks[0]
+    @State private var draft: String?
+    private var task: String { draft ?? tasks[video ? 0 : 1] }
     @State private var later = false
     @State private var date = Date.now.addingTimeInterval(600)
     @State private var requestKey = UUID().uuidString
@@ -293,12 +294,12 @@ struct CheckoutView: View {
                     }
                     Setting(target.title, minutesText(model.minutes), icon: "mappin")
                     Segments(items: [true, false], selected: $video) { $0 ? "С эфиром" : "Поручение" }
-                        .onChange(of: video) { _, active in task = tasks[active ? 0 : 1] }
-                    TextField("Задача", text: $task, axis: .vertical).lineLimit(2...5).field()
+                    TextField("Задача", text: Binding(get: { task }, set: { draft = $0 }), axis: .vertical)
+                        .lineLimit(2...5).field()
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack {
                             ForEach(tasks, id: \.self) { value in
-                                Button(value) { task = value }.font(.subheadline).padding(9).background(
+                                Button(value) { draft = value }.font(.subheadline).padding(9).background(
                                     Color.soft, in: Capsule())
                             }
                         }

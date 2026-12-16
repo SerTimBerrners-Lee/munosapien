@@ -25,7 +25,9 @@ async fn review(
     let mut tx = app.db.begin().await?;
     let order = orders::lock(&mut tx, id).await?;
     let customer = order.role(&user)?;
-    if !matches!(order.status.as_str(), "completed" | "settled" | "disputed") {
+    if order.started_at.is_none()
+        || !matches!(order.status.as_str(), "completed" | "settled" | "disputed")
+    {
         return Err(conflict("Оценка доступна после сеанса"));
     }
     let target = if customer {
@@ -84,6 +86,9 @@ async fn report(
 async fn dashboard(State(app): State<App>, user: User) -> Api {
     user.require_admin()?;
     let cases:Vec<Value>=sqlx::query_scalar(r#"SELECT to_jsonb(c)||jsonb_build_object('target_name',a.alias,'amount',o.final_cost,'status',o.status,'task',o.task,
+ 'related',coalesce((SELECT jsonb_agg(jsonb_build_object('target_name',t.alias,'category',r.category,
+      'reason',r.reason,'outcome',r.outcome,'resolution',r.resolution) ORDER BY r.created_at)
+      FROM cases r JOIN accounts t ON t.id=r.target WHERE r.order_id=o.id AND r.id<>c.id),'[]'::jsonb),
  'events',(SELECT jsonb_agg(to_jsonb(e)) FROM (SELECT category,actor,body,code,created_at FROM events WHERE order_id=o.id ORDER BY seq DESC LIMIT 20) e))
  FROM cases c JOIN accounts a ON c.target=a.id JOIN orders o ON o.id=c.order_id
  ORDER BY c.reviewed_at NULLS FIRST,c.created_at DESC LIMIT 100"#).fetch_all(&app.db).await?;
@@ -98,6 +103,8 @@ struct Resolve {
     upheld: bool,
     resolution: String,
     paid: Option<i64>,
+    #[serde(default)]
+    full_refund: bool,
 }
 async fn resolve(
     State(app): State<App>,
@@ -138,14 +145,17 @@ async fn resolve(
     .fetch_one(&mut *tx)
     .await?;
     if o.status == "disputed" && !others {
-        orders::release(
-            &mut tx,
-            &o,
-            r.paid
-                .ok_or_else(|| bad("Укажите подтверждённую стоимость"))?,
-            Some(user.id),
-        )
-        .await?;
+        let paid = r.paid.ok_or_else(|| {
+            conflict("Осталась последняя жалоба. Обновите дело и подтвердите расчёт")
+        })?;
+        if (paid == 0 && o.final_cost > 0) != r.full_refund {
+            return Err(bad("Проверьте сумму и подтвердите полный возврат"));
+        }
+        orders::release(&mut tx, &o, paid, Some(user.id)).await?;
+    } else if r.paid.is_some() || r.full_refund {
+        return Err(conflict(
+            "Расчёт недоступен. Обновите дело и проверьте встречные жалобы",
+        ));
     }
     tx.commit().await?;
     o.notify(&app);

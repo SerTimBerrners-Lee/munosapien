@@ -97,15 +97,19 @@ final class Voice: NSObject, ObservableObject {
 
     func speak(_ text: String, language: String) {
         if hearing { return }
-        synthesizer.stopSpeaking(at: .immediate)
+        silence()
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = AVSpeechSynthesisVoice(language: language)
         synthesizer.speak(utterance)
     }
 
+    func silence() {
+        synthesizer.stopSpeaking(at: .immediate)
+    }
+
     func stop() {
         ticket = UUID()
-        synthesizer.stopSpeaking(at: .immediate)
+        silence()
         engine.stop()
         if setTap {
             engine.inputNode.removeTap(onBus: 0)

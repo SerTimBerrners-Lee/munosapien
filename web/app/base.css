@@ -1214,6 +1214,15 @@ dialog::backdrop {
 .modal-body form .under {
   align-self: center;
 }
+.case-form {
+  gap: 12px;
+}
+.case-form .summary {
+  gap: 4px;
+}
+.case-form .statement {
+  padding-block: 7px;
+}
 .demo-logins {
   border-top: 1px solid var(--line);
   padding-top: 18px;

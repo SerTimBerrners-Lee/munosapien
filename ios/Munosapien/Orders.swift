@@ -151,13 +151,13 @@ struct ReceiptView: View {
                 if order.status == "completed" {
                     Text("Автоматический расчёт " + order.deadline.time.formattedTime()).small()
                     if order.viewer {
-                        Button("Подтвердить оплату") { model.act("confirm") { if !order.myReview { review = true } } }
+                        Button("Подтвердить оплату") { model.act("confirm") { if order.startedAt != nil && !order.myReview { review = true } } }
                             .buttonStyle(PrimaryStyle()).disabled(model.busy)
                     }
                 }
                 if order.myReview {
                     Text("Оценка отправлена").small()
-                } else if ["completed", "disputed", "settled"].contains(order.status) {
+                } else if order.startedAt != nil && ["completed", "disputed", "settled"].contains(order.status) {
                     Button("Оценить сеанс") { review = true }.buttonStyle(PrimaryStyle(secondary: true))
                 }
                 if let dispute = order.myCase {

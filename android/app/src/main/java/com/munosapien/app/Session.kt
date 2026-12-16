@@ -27,6 +27,7 @@ import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 private enum class Popup {
     END,
@@ -67,6 +68,7 @@ private fun Commands(model: AppModel, o: Order, now: Long) {
     var initialized by remember { mutableStateOf(false) }
     var spoken by remember { mutableLongStateOf(-1L) }
     var speechSession by remember { mutableIntStateOf(0) }
+    var spokenIntent by remember { mutableStateOf<JSONObject?>(null) }
     val last =
         o.events.lastOrNull {
             it.category in listOf("command", "reply", "issue") && it.who != me.id
@@ -97,10 +99,10 @@ private fun Commands(model: AppModel, o: Order, now: Long) {
     fun send(code: String) {
         model.act(action(), json("code" to code)) { issue = false }
     }
-    fun submit(value: String) {
+    fun submit(value: String, context: JSONObject = json()) {
         if (value.isBlank() || model.busy) return
         draft = value
-        model.act(action(), json("text" to value)) {
+        model.act(action(), context.put("text", value)) {
             draft = ""
             issue = false
         }
@@ -165,7 +167,11 @@ private fun Commands(model: AppModel, o: Order, now: Long) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        key(speechSession, o.status) { Voice(me.lang, { model.error = it }, ::submit) }
+        key(speechSession, o.status, o.controlVersion) {
+            Voice(me.lang, { model.error = it }, { submit(it, spokenIntent ?: json()) }) {
+                spokenIntent = if (o.customer) o.commandContext() else null
+            }
+        }
         Input(
             "",
             draft,
@@ -253,7 +259,7 @@ fun SessionScreen(model: AppModel, o: Order) {
                     )
                 }
             else if (o.demo && currentVideo) {
-                val index = o.events.count { it.category == "command" } % 3
+                val index = o.raw.optInt("demo_scene").coerceIn(0, 2)
                 val suffix = if (o.slug == "tokyo") listOf("", "-b", "-c")[index] else ""
                 AsyncImage(
                     BuildConfig.BASE_URL + "/cities/${o.slug}$suffix.webp",
@@ -333,7 +339,7 @@ fun SessionScreen(model: AppModel, o: Order) {
                     ) {
                         Text("Завершить")
                     }
-                    if (o.live && o.customer && o.duration < 7200)
+                    if (o.live && o.customer && o.extensionMinutes.isNotEmpty())
                         RoundIcon(Icons.Default.Add, "Продлить", Color.White) {
                             popup = Popup.EXTEND
                         }
@@ -355,11 +361,24 @@ fun SessionScreen(model: AppModel, o: Order) {
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Title(o.other, modifier = Modifier.weight(1f))
-                val shown = if (started) if (o.customer) cost else cost - cost / 10 else o.amount
-                Text(shown.price(), fontWeight = FontWeight.Bold)
+                val shown = when {
+                    !o.customer && !started -> "До " + (o.amount - o.amount / 10).price()
+                    !started -> o.amount.price()
+                    o.customer -> cost.price()
+                    else -> (cost - cost / 10).price()
+                }
+                Text(shown, fontWeight = FontWeight.Bold)
             }
             Small(o.title + " · " + minutesText(o.duration / 60))
+            if (!o.customer && !started) {
+                Text(if (o.video) "Эфир с камерой" else "Поручение", fontWeight = FontWeight.Bold)
+                if (o.invitation) Small("Подключение за ${o.raw.getInt("eta")} мин")
+                else if (!o.ready) Small("Подключиться до " + localTime(o.deadline))
+                Small("Доход после комиссии 10%")
+            }
             if (!o.live || !o.customer) Text(o.task)
+            if (o.delegated)
+                Action("Взять управление", secondary = true, enabled = !model.busy) { model.act("take_over") }
             if (!arrived) Text("Начало " + localTime(o.startAt))
             o.progress?.let { fix ->
                 val state = if (now - fix.optLong("at") > 45) "stale" else fix.optString("status")
@@ -383,9 +402,11 @@ fun SessionScreen(model: AppModel, o: Order) {
                     if (!o.customer && actual && !joined)
                         Action("Подключить камеру") { joined = true }
                     if (!o.customer && !o.live && !o.ready && (!actual || picture))
-                        Action("Я готов", enabled = !model.busy) { model.act("ready") }
+                        Action(if (started && !o.customerPause) "Продолжить" else "Я готов", enabled = !model.busy) {
+                            model.act("ready")
+                        }
                     if (!o.customer && !o.live && o.ready) Small("Ждём подтверждения заказчика")
-                    if (o.customer && !o.live && currentVideo && (o.ready || o.demo)) {
+                    if (o.customer && !o.live && (o.customerPause || (currentVideo && (o.ready || o.demo)))) {
                         Action(
                             if (started) "Продолжить" else "Начать сеанс",
                             enabled = !model.busy && (!actual || picture),
@@ -484,23 +505,34 @@ fun SessionScreen(model: AppModel, o: Order) {
         }
         Popup.REPORT -> Report(model, o, close)
         Popup.EXTEND -> {
-            var minutes by remember { mutableIntStateOf(15) }
-            val choices = listOf(15, 30, 60).filter { o.duration + it * 60 <= 7200 }
-            if (choices.isNotEmpty())
-                Sheet("Продлить сеанс", close) {
-                    Segments(choices, minutes, ::minutesText) { minutes = it }
-                    if (minutes in choices) {
-                        val amount = o.extra(minutes)
-                        ErrorText(model.error)
-                        Action("Продлить за " + amount.price(), enabled = !model.busy) {
-                            model.act(
-                                "extend",
-                                json("amount" to amount, "minutes" to minutes),
-                                after = close,
-                            )
-                        }
-                    }
+            val choices = o.extensionMinutes
+            val expected = remember { o.duration }
+            var minutes by remember { mutableIntStateOf(choices.firstOrNull() ?: 15) }
+            val key = remember(minutes) { requestId() }
+            LaunchedEffect(o.duration, o.live) {
+                if (expected != o.duration || !o.live) close()
+            }
+            Sheet("Продлить сеанс", close) {
+                if (choices.isNotEmpty()) Segments(choices, minutes, ::minutesText) {
+                    if (!model.busy) minutes = it
                 }
+                if (minutes in choices && expected == o.duration) {
+                    val amount = o.extra(minutes)
+                    ErrorText(model.error)
+                    Action("Продлить за " + amount.price(), enabled = !model.busy) {
+                        model.act(
+                            "extend",
+                            json(
+                                "amount" to amount, "minutes" to minutes,
+                                "expected_duration" to expected, "request_key" to key,
+                            ),
+                            after = close,
+                        )
+                    }
+                } else {
+                    Small("Выбранное время уже недоступно")
+                }
+            }
         }
         Popup.TARGET ->
             Sheet("Изменить точку?", close) {
