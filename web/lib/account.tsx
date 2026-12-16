@@ -20,6 +20,7 @@ import {
   money,
   GRAM,
   deviceText,
+  reportCategories,
   type Device,
   type Diagnostic,
   type Me,
@@ -55,19 +56,21 @@ type RelatedCase = {
   outcome: "upheld" | "dismissed" | null;
 };
 
-type Ticket = {
+type Ticket = RelatedCase & {
   order_id: string;
   related: RelatedCase[];
   id: string;
   amount: number;
-  resolution: string | null;
-  category: string;
-  reason: string;
   status: string;
   task: string;
-  target_name: string;
   events: OrderEvent[] | null;
 };
+
+function caseOutcome(outcome: RelatedCase["outcome"]): string {
+  if (!outcome) return "На рассмотрении";
+
+  return outcome === "upheld" ? "Нарушение подтверждено" : "Жалоба отклонена";
+}
 
 type Equipment = {
   id: string;
@@ -574,7 +577,7 @@ function Admin({ nav, me, version }: Props): ReactElement {
           <Item
             key={t.id}
             title={t.target_name}
-            value={t.resolution ? "Рассмотрена" : t.category}
+            value={t.resolution ? "Рассмотрена" : (reportCategories.get(t.category) ?? "Другое")}
             icon={<ShieldCheck />}
             select={() => {
               open(t);
@@ -626,9 +629,9 @@ function Admin({ nav, me, version }: Props): ReactElement {
         ))}
       {ticket && (
         <Modal title="Жалоба" close={close}>
-          <div className="stack">
+          <div className="stack case-form">
             <h3>
-              {ticket.target_name} · {ticket.category}
+              {ticket.target_name} · {reportCategories.get(ticket.category) ?? "Другое"}
             </h3>
             <span>{ticket.reason}</span>
             <div className="summary">
@@ -644,19 +647,17 @@ function Admin({ nav, me, version }: Props): ReactElement {
             {ticket.related.map((item) => (
               <div key={item.target_name} className="summary">
                 <b>Встречная жалоба · {item.target_name}</b>
+                <span>{reportCategories.get(item.category) ?? "Другое"}</span>
                 <span>{item.reason}</span>
-                <span>
-                  {item.outcome === null
-                    ? "На рассмотрении"
-                    : item.outcome === "upheld"
-                      ? "Нарушение подтверждено"
-                      : "Отклонена"}
-                </span>
+                <span>{caseOutcome(item.outcome)}</span>
                 {item.resolution && <span>{item.resolution}</span>}
               </div>
             ))}
             {ticket.resolution ? (
-              <p>{ticket.resolution}</p>
+              <div className="summary">
+                <b>{caseOutcome(ticket.outcome)}</b>
+                <span>{ticket.resolution}</span>
+              </div>
             ) : (
               <>
                 <label className="check">

@@ -128,6 +128,7 @@ test("запоздалое движение не заменяет стоп, во
     await expect(host.locator(".call-info")).toContainText("Доход после комиссии 10%");
     await expect(host.locator(".call-info")).toContainText("подключение за");
     await expect(host.locator(".waiting")).toContainText("Время на ответ");
+    await expect(host.locator(".stamp")).toHaveCount(0);
 
     const offer = host.locator(".call-info h2 + b");
     const earnings = await offer.innerText();

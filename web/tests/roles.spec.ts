@@ -83,6 +83,7 @@ test("заявка на точке, встречные жалобы и один 
     await button(provider, "Завершить и отправить жалобу").click();
     await expect(provider.getByText("Жалоба принята")).toBeVisible();
     await button(page, "Сообщить о проблеме").click();
+    await page.getByRole("dialog").getByRole("combobox", { name: "Причина" }).selectOption("quality");
     await page.getByLabel("Что произошло?").fill("Не удалось узнать цену");
     await button(page, "Отправить жалобу").click();
     await expect(page.getByText("Жалоба принята")).toBeVisible();
@@ -107,6 +108,7 @@ test("заявка на точке, встречные жалобы и один 
     const dialog = admin.getByRole("dialog");
 
     await expect(dialog).toContainText("Задание требует нарушить правила объекта");
+    await expect(dialog.locator("h3")).toContainText("Качество услуги");
     await expect(amount).toHaveCount(0);
     await expect(apply).toHaveCount(0);
     await decision.fill("Исполнитель вправе отказаться");
@@ -119,6 +121,7 @@ test("заявка на точке, встречные жалобы и один 
     expect(await (await page.request.get("/api/me")).json()).toMatchObject({ held: order.final_cost });
     await button(admin, new RegExp(name)).click();
     await expect(dialog).toContainText("Исполнитель вправе отказаться");
+    await expect(dialog).toContainText("Жалоба отклонена");
     await admin.getByLabel("Нарушение подтверждено").check();
     await decision.fill("Поручение остановлено по правилам объекта");
 

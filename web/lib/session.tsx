@@ -32,6 +32,7 @@ import {
   money,
   shortTime,
   statusText,
+  reportCategories,
   type Me,
   type Order,
   type Orders,
@@ -55,15 +56,6 @@ function LocationIcon({ city }: { city: string }): ReactElement {
     <img src={"/cities/" + city + ".webp"} alt="" />
   );
 }
-
-const categories: Record<string, string> = {
-  unsafe: "Опасное действие",
-  unavailable: "Невыполнимое задание",
-  abuse: "Оскорбление или давление",
-  payment: "Оплата",
-  quality: "Качество услуги",
-  other: "Другое",
-};
 
 const movements: Record<string, string> = {
   uncertain: "Низкая точность",
@@ -251,7 +243,7 @@ function Report({ order: o, close, update }: FeedbackProps): ReactElement {
         <label>
           Причина
           <select value={category} onChange={(e) => choose(e.target.value)}>
-            {Object.entries(categories).map(([v, title]) => (
+            {Array.from(reportCategories, ([v, title]) => (
               <option key={v} value={v}>
                 {title}
               </option>
@@ -817,11 +809,13 @@ export function Session({ id, me, version, nav, refresh, health, inbox }: Sessio
             <button className="circle" aria-label="К заказам" onClick={() => nav("orders")}>
               <X size={20} />
             </button>
-            <div className="stamp">
-              {live && <i className="dot" />}
-              {picture ? "Демо · фото" : statusLabel}
-              <b>{clock(live ? o.duration - used : deadline)}</b>
-            </div>
+            {available && (
+              <div className="stamp">
+                {live && <i className="dot" />}
+                {picture ? "Демо · фото" : statusLabel}
+                <b>{clock(live ? o.duration - used : deadline)}</b>
+              </div>
+            )}
             <div className="push flex">
               {viewer && (
                 <button

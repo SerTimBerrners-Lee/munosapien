@@ -232,6 +232,15 @@ export const languages: Record<string, string> = {
   it: "Italiano",
 };
 
+export const reportCategories = new Map([
+  ["unsafe", "Опасное действие"],
+  ["unavailable", "Невыполнимое задание"],
+  ["abuse", "Оскорбление или давление"],
+  ["payment", "Оплата"],
+  ["quality", "Качество услуги"],
+  ["other", "Другое"],
+]);
+
 export const statusText: Record<Status, string> = {
   pending: "Ждём подтверждения",
   open: "Ищем исполнителя",
